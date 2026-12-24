@@ -1,0 +1,501 @@
+{
+ "title": "Sample test (short)",
+ "breakMinutes": 10,
+ "sections": [
+  {
+   "name": "Reading and Writing",
+   "kind": "reading",
+   "routeAt": 0.6,
+   "modules": {
+    "first": {
+     "minutes": 10,
+     "questions": [
+      {
+       "domain": "Craft and Structure",
+       "passage": "The town's first clock tower was so unreliable that residents came to treat its chimes as merely ______: pleasant to hear, but no guide to the actual hour.",
+       "prompt": "Which choice completes the text with the most logical and precise word or phrase?",
+       "choices": [
+        "ornamental",
+        "punctual",
+        "mandatory",
+        "deceptive"
+       ],
+       "answer": "A"
+      },
+      {
+       "domain": "Craft and Structure",
+       "passage": "The following text is adapted from an original short story.\n\nMara set the letter on the table and smoothed it twice, though it was not creased. She read the first line, looked out at the road, and read the first line again. By the time the kettle had gone quiet she still had not reached the second.",
+       "prompt": "Which choice best describes the function of the repeated reading of the first line?",
+       "choices": [
+        "It shows that the letter is written in an unfamiliar language.",
+        "It suggests that Mara is too unsettled to take in the letter.",
+        "It indicates that Mara has already memorized the letter.",
+        "It establishes that Mara is waiting for the kettle to boil."
+       ],
+       "answer": "B"
+      },
+      {
+       "domain": "Information and Ideas",
+       "passage": "Gardeners often assume that watering seedlings every day helps them thrive. In a school greenhouse trial, however, seedlings watered every third day grew longer roots than seedlings watered daily. The students reasoned that when the surface soil dries out, roots extend downward in search of moisture.",
+       "prompt": "Which choice best states the main idea of the text?",
+       "choices": [
+        "Seedlings should never be watered in a greenhouse.",
+        "Students are better at growing seedlings than most gardeners are.",
+        "Less frequent watering may encourage seedlings to grow longer roots.",
+        "Surface soil dries more quickly in a greenhouse than outdoors."
+       ],
+       "answer": "C"
+      },
+      {
+       "domain": "Information and Ideas",
+       "passage": "A librarian claims that moving the poetry shelf next to the entrance caused more people to borrow poetry books.",
+       "prompt": "Which finding, if true, would most directly support the librarian's claim?",
+       "choices": [
+        "Poetry loans rose after the move, while loans in sections that stayed in place did not change.",
+        "Several visitors said that they enjoy reading poetry at home.",
+        "The library bought new chairs in the same month as the move.",
+        "Loans of every kind of book rose by the same amount after the move."
+       ],
+       "answer": "A"
+      },
+      {
+       "domain": "Standard English Conventions",
+       "passage": "The bridge, which was built from local stone, ______ the two halves of the village for nearly three centuries before it was replaced.",
+       "prompt": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+       "choices": [
+        "connecting",
+        "had connected",
+        "to connect",
+        "having connected"
+       ],
+       "answer": "B"
+      },
+      {
+       "domain": "Standard English Conventions",
+       "passage": "Potters in the valley fire their bowls ______ first firing hardens the clay, and the second seals the glaze.",
+       "prompt": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+       "choices": [
+        "twice, the",
+        "twice the",
+        "twice: the",
+        "twice, and, the"
+       ],
+       "answer": "C"
+      },
+      {
+       "domain": "Expression of Ideas",
+       "passage": "Cork is light enough to float and springy enough to seal a bottle. ______ it resists fire, which is why some builders use it as insulation.",
+       "prompt": "Which choice completes the text with the most logical transition?",
+       "choices": [
+        "For example,",
+        "In contrast,",
+        "Nevertheless,",
+        "In addition,"
+       ],
+       "answer": "D"
+      },
+      {
+       "domain": "Expression of Ideas",
+       "passage": "While researching a topic, a student has taken the following notes:\n\n• Tide mills used the rise and fall of the sea to grind grain.\n• Water was trapped in a pond at high tide.\n• The water was released through a wheel at low tide.\n• Windmills could work only when there was wind.\n• Tides follow a predictable schedule.",
+       "prompt": "The student wants to emphasize an advantage of tide mills over windmills. Which choice most effectively uses relevant information from the notes to accomplish this goal?",
+       "choices": [
+        "Tide mills trapped water in a pond at high tide and released it at low tide.",
+        "Unlike windmills, which depended on the wind, tide mills ran on a predictable schedule.",
+        "Both tide mills and windmills were used in the past.",
+        "Tide mills ground grain by using the rise and fall of the sea."
+       ],
+       "answer": "B"
+      }
+     ]
+    },
+    "easier": {
+     "minutes": 7,
+     "questions": [
+      {
+       "domain": "Craft and Structure",
+       "passage": "Although the path looked steep from below, the climb was surprisingly ______; even the youngest hikers reached the top without stopping to rest.",
+       "prompt": "Which choice completes the text with the most logical and precise word or phrase?",
+       "choices": [
+        "gentle",
+        "dangerous",
+        "lengthy",
+        "familiar"
+       ],
+       "answer": "A"
+      },
+      {
+       "domain": "Information and Ideas",
+       "passage": "Otters wrap themselves in strands of kelp before they sleep. The kelp is anchored to the sea floor, so it keeps the otters from drifting away while they rest.",
+       "prompt": "According to the text, why do otters wrap themselves in kelp before sleeping?",
+       "choices": [
+        "To stay warm",
+        "To hide from other animals",
+        "To avoid drifting away",
+        "To store food for later"
+       ],
+       "answer": "C"
+      },
+      {
+       "domain": "Information and Ideas",
+       "passage": "Bus riders in one city were asked how they pay their fare. Most riders under 30 said they pay by phone, and most riders over 60 said they pay with coins. The city now plans to remove the coin boxes from every bus. This plan would most likely ______",
+       "prompt": "Which choice most logically completes the text?",
+       "choices": [
+        "make paying harder for many riders over 60.",
+        "cause riders under 30 to stop using phones.",
+        "increase the number of buses in the city.",
+        "have the same effect on riders of every age."
+       ],
+       "answer": "A"
+      },
+      {
+       "domain": "Standard English Conventions",
+       "passage": "Each of the paintings in the hallway ______ a different season.",
+       "prompt": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+       "choices": [
+        "show",
+        "shows",
+        "have shown",
+        "are showing"
+       ],
+       "answer": "B"
+      },
+      {
+       "domain": "Standard English Conventions",
+       "passage": "The bakery opens at ______ by eight, the shelves are often empty.",
+       "prompt": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+       "choices": [
+        "six but,",
+        "six, but",
+        "six but;",
+        "six; but,"
+       ],
+       "answer": "B"
+      },
+      {
+       "domain": "Expression of Ideas",
+       "passage": "The museum expected about two hundred visitors on its opening day. ______ more than a thousand people came.",
+       "prompt": "Which choice completes the text with the most logical transition?",
+       "choices": [
+        "Similarly,",
+        "Therefore,",
+        "Instead,",
+        "For instance,"
+       ],
+       "answer": "C"
+      }
+     ]
+    },
+    "harder": {
+     "minutes": 7,
+     "questions": [
+      {
+       "domain": "Craft and Structure",
+       "passage": "The critic's review was notably ______: rather than settle on praise or blame, it dwelt on the ways in which the film's strengths and its failures sprang from the same choices.",
+       "prompt": "Which choice completes the text with the most logical and precise word or phrase?",
+       "choices": [
+        "perfunctory",
+        "equivocal",
+        "effusive",
+        "derivative"
+       ],
+       "answer": "B"
+      },
+      {
+       "domain": "Craft and Structure",
+       "passage": "Text 1\nHistorians have long held that the port declined because its harbor filled with silt, leaving large ships unable to dock.\n\nText 2\nHarbor records show that large ships continued to dock for forty years after trade began to fall. The silt was real, but a new tax on cargo came first.",
+       "prompt": "Based on the texts, how would the author of Text 2 most likely respond to the view described in Text 1?",
+       "choices": [
+        "By denying that silt ever built up in the harbor",
+        "By arguing that it mistakes a later problem for the original cause",
+        "By claiming that the port's trade never declined",
+        "By agreeing that large ships stopped docking before trade fell"
+       ],
+       "answer": "B"
+      },
+      {
+       "domain": "Information and Ideas",
+       "passage": "Researchers played recordings of traffic near one group of nesting birds and left a second group undisturbed. The birds that heard traffic sang at a higher pitch. The researchers concluded that the birds raise their pitch so that low-pitched traffic noise does not mask their songs.",
+       "prompt": "Which finding, if true, would most weaken the researchers' conclusion?",
+       "choices": [
+        "Birds that heard recordings of high-pitched noise raised their pitch just as much.",
+        "Birds in the undisturbed group sang at a steady pitch all season.",
+        "Traffic noise in the area is mostly low in pitch.",
+        "Songs at a higher pitch are easier to hear over low-pitched noise."
+       ],
+       "answer": "A"
+      },
+      {
+       "domain": "Standard English Conventions",
+       "passage": "The archive's oldest map, along with several letters that describe the voyage, ______ in a drawer that no one had opened since 1950.",
+       "prompt": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+       "choices": [
+        "were found",
+        "have been found",
+        "was found",
+        "are found"
+       ],
+       "answer": "C"
+      },
+      {
+       "domain": "Standard English Conventions",
+       "passage": "Working by lamplight and guided only by a rough sketch, ______",
+       "prompt": "Which choice completes the text so that it conforms to the conventions of Standard English?",
+       "choices": [
+        "the mural was finished by the painter in a week.",
+        "the painter finished the mural in a week.",
+        "a week was all the painter needed for the mural.",
+        "the finishing of the mural took the painter a week."
+       ],
+       "answer": "B"
+      },
+      {
+       "domain": "Expression of Ideas",
+       "passage": "Many readers assume that the novelist invented the flood that ends the book. ______ town records describe a flood in the same month and on the same street.",
+       "prompt": "Which choice completes the text with the most logical transition?",
+       "choices": [
+        "In fact,",
+        "As a result,",
+        "Likewise,",
+        "In other words,"
+       ],
+       "answer": "A"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "Math",
+   "kind": "math",
+   "routeAt": 0.6,
+   "modules": {
+    "first": {
+     "minutes": 13,
+     "questions": [
+      {
+       "domain": "Algebra",
+       "prompt": "If $3x + 7 = 25$, what is the value of $x$?",
+       "answer": "B",
+       "choices": [
+        "$4$",
+        "$6$",
+        "$9$",
+        "$18$"
+       ]
+      },
+      {
+       "domain": "Algebra",
+       "prompt": "A gym charges a joining fee of \\$20 and \\$15 per month. Which function gives the total cost $C$, in dollars, after $m$ months?",
+       "answer": "C",
+       "choices": [
+        "$C(m) = 20m + 15$",
+        "$C(m) = 35m$",
+        "$C(m) = 15m + 20$",
+        "$C(m) = 15m - 20$"
+       ]
+      },
+      {
+       "domain": "Advanced Math",
+       "prompt": "Which expression is equivalent to $(x + 5)(x - 3)$?",
+       "answer": "A",
+       "choices": [
+        "$x^2 + 2x - 15$",
+        "$x^2 - 2x - 15$",
+        "$x^2 + 8x - 15$",
+        "$x^2 + 2x + 15$"
+       ]
+      },
+      {
+       "domain": "Advanced Math",
+       "prompt": "What is the positive solution to $x^2 - 5x - 24 = 0$?",
+       "answer": [
+        "8"
+       ]
+      },
+      {
+       "domain": "Problem-Solving and Data Analysis",
+       "prompt": "The table shows how many books each of 20 students read last month. What is the mean number of books read per student?",
+       "answer": "B",
+       "table": [
+        [
+         "Books read",
+         "Number of students"
+        ],
+        [
+         "0",
+         "3"
+        ],
+        [
+         "1",
+         "6"
+        ],
+        [
+         "2",
+         "5"
+        ],
+        [
+         "3",
+         "6"
+        ]
+       ],
+       "choices": [
+        "$1.5$",
+        "$1.7$",
+        "$2$",
+        "$2.5$"
+       ]
+      },
+      {
+       "domain": "Problem-Solving and Data Analysis",
+       "prompt": "A jacket that costs \\$80 is discounted by 15%. What is the discounted price, in dollars?",
+       "answer": [
+        "68"
+       ]
+      },
+      {
+       "domain": "Geometry and Trigonometry",
+       "prompt": "A right triangle has legs of length 9 and 12. What is the length of its hypotenuse?",
+       "answer": "B",
+       "choices": [
+        "$13$",
+        "$15$",
+        "$17$",
+        "$21$"
+       ]
+      },
+      {
+       "domain": "Geometry and Trigonometry",
+       "prompt": "A circle in the $xy$-plane has the equation $(x - 2)^2 + (y + 1)^2 = 49$. What is the radius of the circle?",
+       "answer": [
+        "7"
+       ]
+      }
+     ]
+    },
+    "easier": {
+     "minutes": 10,
+     "questions": [
+      {
+       "domain": "Algebra",
+       "prompt": "If $y = 4x - 1$ and $x = 3$, what is the value of $y$?",
+       "answer": "B",
+       "choices": [
+        "$7$",
+        "$11$",
+        "$12$",
+        "$13$"
+       ]
+      },
+      {
+       "domain": "Algebra",
+       "prompt": "A line in the $xy$-plane passes through $(0, 2)$ and $(4, 10)$. What is the slope of the line?",
+       "answer": [
+        "2"
+       ]
+      },
+      {
+       "domain": "Advanced Math",
+       "prompt": "If $f(x) = x^2 + 1$, what is $f(4)$?",
+       "answer": "D",
+       "choices": [
+        "$9$",
+        "$15$",
+        "$16$",
+        "$17$"
+       ]
+      },
+      {
+       "domain": "Advanced Math",
+       "prompt": "Which expression is equivalent to $x^3 \\cdot x^4$?",
+       "answer": "A",
+       "choices": [
+        "$x^7$",
+        "$x^{12}$",
+        "$2x^7$",
+        "$x$"
+       ]
+      },
+      {
+       "domain": "Problem-Solving and Data Analysis",
+       "prompt": "A bag holds 4 red marbles and 6 blue marbles. If one marble is chosen at random, what is the probability that it is red?",
+       "answer": [
+        "2/5",
+        "0.4"
+       ]
+      },
+      {
+       "domain": "Geometry and Trigonometry",
+       "prompt": "A rectangle has a length of 8 and a width of 5. What is its area?",
+       "answer": "C",
+       "choices": [
+        "$13$",
+        "$26$",
+        "$40$",
+        "$80$"
+       ]
+      }
+     ]
+    },
+    "harder": {
+     "minutes": 10,
+     "questions": [
+      {
+       "domain": "Algebra",
+       "prompt": "In the system $2x + 3y = 12$ and $4x + ky = 20$, $k$ is a constant. For which value of $k$ does the system have no solution?",
+       "answer": "C",
+       "choices": [
+        "$3$",
+        "$4$",
+        "$6$",
+        "$8$"
+       ]
+      },
+      {
+       "domain": "Advanced Math",
+       "prompt": "The function $f(x) = 2x^2 - 12x + 7$ reaches its minimum at which value of $x$?",
+       "answer": "B",
+       "choices": [
+        "$-11$",
+        "$3$",
+        "$6$",
+        "$7$"
+       ]
+      },
+      {
+       "domain": "Advanced Math",
+       "prompt": "If $\\sqrt{2x + 3} = x$, what is the value of $x$?",
+       "answer": [
+        "3"
+       ]
+      },
+      {
+       "domain": "Advanced Math",
+       "prompt": "A population of 500 doubles every 6 years. Which function gives the population $t$ years from now?",
+       "answer": "B",
+       "choices": [
+        "$P(t) = 500(2)^{6t}$",
+        "$P(t) = 500(2)^{t/6}$",
+        "$P(t) = 500(6)^{t/2}$",
+        "$P(t) = 500 + 2(6)^{t}$"
+       ]
+      },
+      {
+       "domain": "Problem-Solving and Data Analysis",
+       "prompt": "The price of an item rises by 20% and then falls by 20%. The final price is what percent of the original price? (Disregard the percent sign when entering your answer.)",
+       "answer": [
+        "96"
+       ]
+      },
+      {
+       "domain": "Geometry and Trigonometry",
+       "prompt": "In right triangle $ABC$, angle $C$ is the right angle and $\\sin A = \\frac{5}{13}$. What is the value of $\\cos A$?",
+       "answer": [
+        "12/13"
+       ]
+      }
+     ]
+    }
+   }
+  }
+ ]
+}

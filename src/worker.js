@@ -1,0 +1,419 @@
+import sample from './sample-test.json';
+import { STAGES, forStudent, gradeModule, moduleFor, report, routeAfter, validateTest } from './exam.js';
+
+const GRACE_MS = 15_000; // time for the last answers to arrive after the clock reaches zero
+const MAX_TRIES = 30; // wrong sign-ins per network in 15 minutes; a whole class can share one network
+const AWAY_MS = 45_000; // the page saves every 20 seconds, so a longer silence means it was closed
+const DAY = 86_400_000;
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+class HttpError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+
+const json = (data, status = 200, headers = {}) =>
+  new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
+
+// ---------- database ----------
+
+let ready;
+function prepare(db) {
+  return (ready ??= setUp(db).catch((error) => { ready = undefined; throw error; }));
+}
+
+async function setUp(db) {
+  await db.batch([
+    'CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS students (id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT NOT NULL UNIQUE, created INTEGER NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS tests (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, open INTEGER NOT NULL DEFAULT 0, require_seb INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL)',
+    `CREATE TABLE IF NOT EXISTS attempts (id INTEGER PRIMARY KEY, student_id INTEGER NOT NULL, test_id INTEGER NOT NULL,
+      stage INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL DEFAULT 'module', phase_started INTEGER NOT NULL,
+      state TEXT NOT NULL, seb INTEGER NOT NULL DEFAULT 0, correct INTEGER, total INTEGER, leaves INTEGER NOT NULL DEFAULT 0, released INTEGER NOT NULL DEFAULT 0,
+      started INTEGER NOT NULL, finished INTEGER, seen INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0, UNIQUE (student_id, test_id))`,
+    'CREATE TABLE IF NOT EXISTS failures (id INTEGER PRIMARY KEY, ip TEXT NOT NULL, at INTEGER NOT NULL)',
+  ].map((sql) => db.prepare(sql)));
+  const secret = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const first = await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('session_secret', ?)").bind(secret).run();
+  if (first.meta.changes) {
+    await db.prepare('INSERT INTO tests (title, body, open, created) VALUES (?, ?, 0, ?)')
+      .bind(sample.title, JSON.stringify(sample), Date.now()).run();
+  }
+}
+
+const setting = async (db, key) => (await db.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first())?.value ?? '';
+
+// ---------- sessions ----------
+
+const hex = (bytes) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+async function sign(env, text) {
+  const secret = (await setting(env.DB, 'session_secret')) + (env.ADMIN_PASSWORD ?? '');
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(text)));
+}
+
+async function same(a, b) {
+  const digest = async (t) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(t))));
+  const [x, y] = [await digest(a), await digest(b)];
+  return x.reduce((diff, byte, i) => diff | (byte ^ y[i]), 0) === 0;
+}
+
+async function sessionCookie(env, url, role, id) {
+  const body = `${role}.${id}.${Date.now() + DAY}`;
+  const secure = url.protocol === 'https:' ? '; Secure' : '';
+  return `${role}=${body}.${await sign(env, body)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=86400${secure}`;
+}
+
+async function sessionId(env, request, role) {
+  const cookie = (request.headers.get('Cookie') ?? '').split(/;\s*/).find((c) => c.startsWith(`${role}=`));
+  const [r, id, expires, signature] = (cookie ?? '').slice(role.length + 1).split('.');
+  if (r !== role || !(Number(expires) > Date.now())) return null;
+  return (await same(signature, await sign(env, `${r}.${id}.${expires}`))) ? id : null;
+}
+
+// Every try is counted before it is checked, so sending many at once does not get around the limit.
+async function limitGuessing(env, request) {
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
+  const since = Date.now() - 15 * 60_000;
+  const [, added, count] = await env.DB.batch([
+    env.DB.prepare('DELETE FROM failures WHERE at < ?').bind(since),
+    env.DB.prepare('INSERT INTO failures (ip, at) VALUES (?, ?)').bind(ip, Date.now()),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM failures WHERE ip = ?').bind(ip),
+  ]);
+  if (count.results[0].n > MAX_TRIES) throw new HttpError(429, 'Too many wrong tries. Wait 15 minutes and try again.');
+  return () => env.DB.prepare('DELETE FROM failures WHERE id = ?').bind(added.meta.last_row_id).run();
+}
+
+// ---------- attempts ----------
+
+const inSeb = (request) => /\bSEB\b/.test(request.headers.get('User-Agent') ?? '');
+
+async function loadAttempt(env, studentId, id) {
+  const row = await env.DB.prepare(
+    'SELECT a.*, t.title, t.body, t.require_seb FROM attempts a JOIN tests t ON t.id = a.test_id WHERE a.id = ? AND a.student_id = ?',
+  ).bind(id, studentId).first();
+  if (!row) throw new HttpError(404, 'That test was not found.');
+  row.test = JSON.parse(row.body);
+  row.state = JSON.parse(row.state);
+  return row;
+}
+
+function phaseMinutes(a) {
+  return a.phase === 'break' ? a.test.breakMinutes ?? 10 : moduleFor(a.test, a.stage, a.state.routes).module.minutes;
+}
+
+const remaining = (a, now = Date.now()) => a.phase_started + phaseMinutes(a) * 60_000 - now;
+
+function finishModule(a, now) {
+  const { section, module } = moduleFor(a.test, a.stage, a.state.routes);
+  const current = (a.state.modules[a.stage] ??= { responses: {} });
+  if (!STAGES[a.stage].second) a.state.routes[section] = routeAfter(a.test, section, gradeModule(module, current.responses));
+  if (a.stage === STAGES.length - 1) {
+    const result = report(a.test, a.state);
+    Object.assign(a, { phase: 'done', finished: now, correct: result.correct, total: result.total });
+    return;
+  }
+  a.phase = STAGES[a.stage].second ? 'break' : 'module';
+  a.stage++;
+  a.phase_started = now;
+}
+
+function startAfterBreak(a, now) {
+  a.phase = 'module';
+  a.phase_started = now;
+}
+
+// Writes only if nobody else has written since the load. Otherwise a slow save could undo a finished module.
+async function storeAttempt(env, a) {
+  const { meta } = await env.DB.prepare(
+    `UPDATE attempts SET stage = ?, phase = ?, phase_started = ?, state = ?, correct = ?, total = ?, leaves = ?, finished = ?, seen = ?, version = version + 1
+     WHERE id = ? AND version = ?`,
+  ).bind(a.stage, a.phase, a.phase_started, JSON.stringify(a.state), a.correct ?? null, a.total ?? null, a.state.leaves.length, a.finished ?? null, Date.now(), a.id, a.version).run();
+  return meta.changes === 1;
+}
+
+async function changeAttempt(env, studentId, id, change) {
+  for (let i = 0; i < 6; i++) {
+    const a = await loadAttempt(env, studentId, id);
+    if (a.phase === 'done') return a;
+    change(a);
+    catchUp(a);
+    if (await storeAttempt(env, a)) return a;
+  }
+  throw new HttpError(503, 'The site is busy. Try again.');
+}
+
+// Time runs on the server, so closing the page does not stop the clock.
+function catchUp(a) {
+  const now = Date.now();
+  if (a.phase === 'module' && remaining(a, now) < -GRACE_MS) finishModule(a, now);
+  else if (a.phase === 'break' && remaining(a, now) <= 0) startAfterBreak(a, now);
+}
+
+function attemptView(a) {
+  const base = { id: a.id, title: a.title, phase: a.phase, stage: a.stage };
+  if (a.phase === 'done') {
+    return { ...base, result: a.released ? report(a.test, a.state) : null };
+  }
+  if (a.phase === 'break') return { ...base, remainingMs: remaining(a) };
+  return {
+    ...base, remainingMs: Math.max(0, remaining(a)),
+    module: forStudent(a.test, a.stage, a.state.routes),
+    responses: a.state.modules[a.stage]?.responses ?? {},
+  };
+}
+
+function record(a, body) {
+  const count = moduleFor(a.test, a.stage, a.state.routes).module.questions.length;
+  if (body.stage === a.stage && a.phase === 'module' && body.responses && remaining(a) >= -GRACE_MS) {
+    const responses = {};
+    for (let i = 0; i < count; i++) {
+      const r = body.responses[i];
+      if (!r) continue;
+      responses[i] = {
+        ...(r.a ? { a: String(r.a).slice(0, 12) } : {}),
+        ...(r.m ? { m: true } : {}),
+        ...(Array.isArray(r.x) && r.x.length ? { x: r.x.slice(0, 4).map((l) => String(l).slice(0, 1)) } : {}),
+      };
+    }
+    a.state.modules[a.stage] = { responses };
+  }
+  for (const e of Array.isArray(body.leaves) ? body.leaves.slice(0, 50) : []) {
+    if (!e || typeof e !== 'object') continue;
+    const id = String(e.id).slice(0, 40);
+    const ms = Math.min(DAY, Math.max(0, Number(e.ms) || 0));
+    // Sent once when the student leaves and again when they return, now with the time away.
+    const known = a.state.leaves.find((l) => l.id === id);
+    if (known) known.ms = Math.max(known.ms, ms);
+    else addLeave(a, id, String(e.why ?? '').slice(0, 60), ms);
+  }
+}
+
+function addLeave(a, id, why, ms) {
+  if (a.state.leaves.length < 300) a.state.leaves.push({ id, at: Date.now() - ms, ms, why, stage: a.stage });
+}
+
+async function studentApi(env, request, url, path, body) {
+  if (path === 'student/login') {
+    const passed = await limitGuessing(env, request);
+    const code = String(body.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const student = await env.DB.prepare('SELECT id FROM students WHERE code = ?').bind(code).first();
+    if (!student) throw new HttpError(401, 'That code was not recognised. Check it with your tutor.');
+    await passed();
+    return json({ ok: true }, 200, { 'Set-Cookie': await sessionCookie(env, url, 'student', student.id) });
+  }
+  if (path === 'student/logout') return json({ ok: true }, 200, { 'Set-Cookie': 'student=; Path=/; Max-Age=0' });
+
+  const student = await env.DB.prepare('SELECT id, name FROM students WHERE id = ?').bind(await sessionId(env, request, 'student')).first();
+  if (!student) throw new HttpError(401, 'Please sign in with your code.');
+
+  if (path === 'student/home') {
+    const { results } = await env.DB.prepare(
+      `SELECT t.id, t.title, t.require_seb AS requireSeb, t.open, a.id AS attemptId, a.phase, a.released FROM tests t
+       LEFT JOIN attempts a ON a.test_id = t.id AND a.student_id = ? WHERE t.open = 1 OR a.id IS NOT NULL ORDER BY t.id DESC`,
+    ).bind(student.id).all();
+    return json({ name: student.name, tests: results, seb: inSeb(request), desmosKey: await setting(env.DB, 'desmos_key') });
+  }
+
+  if (path === 'student/start') {
+    const test = await env.DB.prepare('SELECT id, open, require_seb FROM tests WHERE id = ?').bind(Number(body.testId)).first();
+    const find = () => env.DB.prepare('SELECT id, phase FROM attempts WHERE test_id = ? AND student_id = ?').bind(Number(body.testId), student.id).first();
+    let attempt = await find();
+    if (!test || (!test.open && !attempt)) throw new HttpError(404, 'That test is not open.');
+    if (test.require_seb && attempt?.phase !== 'done' && !inSeb(request)) throw new HttpError(403, 'This test only opens in Safe Exam Browser. Open the exam file your tutor sent you.');
+    if (!attempt) {
+      const now = Date.now();
+      await env.DB.prepare('INSERT OR IGNORE INTO attempts (student_id, test_id, phase_started, state, seb, started, seen) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(student.id, test.id, now, JSON.stringify({ routes: {}, modules: {}, leaves: [] }), inSeb(request) ? 1 : 0, now, now).run();
+      attempt = await find();
+      return json(attemptView(await loadAttempt(env, student.id, attempt.id)));
+    }
+    return json(attemptView(await changeAttempt(env, student.id, attempt.id, (a) => {
+      if (a.phase !== 'module') return;
+      const ms = Date.now() - a.seen;
+      addLeave(a, crypto.randomUUID(), ms > AWAY_MS ? 'Closed the test page' : 'Reloaded or reopened the test', ms);
+    })));
+  }
+
+  const match = /^student\/attempt\/(\d+)\/(save|submit|resume)$/.exec(path);
+  if (!match) throw new HttpError(404, 'Not found.');
+  const [, id, action] = match;
+  const a = await changeAttempt(env, student.id, Number(id), (current) => {
+    if (current.require_seb && !inSeb(request)) throw new HttpError(403, 'This test only opens in Safe Exam Browser.');
+    record(current, body);
+    // A submit sent twice names a stage that is already over, so it changes nothing.
+    if (action === 'submit' && current.phase === 'module' && body.stage === current.stage) finishModule(current, Date.now());
+    else if (action === 'resume' && current.phase === 'break') startAfterBreak(current, Date.now());
+  });
+  return action === 'save' && body.stage === a.stage && a.phase === 'module'
+    ? json({ ok: true, stage: a.stage, phase: a.phase, remainingMs: Math.max(0, remaining(a)) })
+    : json(attemptView(a));
+}
+
+// ---------- admin ----------
+
+function newCode() {
+  let code = '';
+  while (code.length < 8) {
+    const [byte] = crypto.getRandomValues(new Uint8Array(1));
+    if (byte < 256 - (256 % CODE_ALPHABET.length)) code += CODE_ALPHABET[byte % CODE_ALPHABET.length];
+  }
+  return code;
+}
+
+function check(errors) {
+  if (errors.length) throw new HttpError(400, [...errors.slice(0, 8), ...(errors.length > 8 ? [`...and ${errors.length - 8} more.`] : [])].join('\n'));
+}
+
+function testTitle(test) {
+  const title = typeof test?.title === 'string' ? test.title.trim().slice(0, 120) : '';
+  if (!title) throw new HttpError(400, 'Give the test a title.');
+  return title;
+}
+
+function testBody(test) {
+  const text = JSON.stringify(test);
+  if (text.length > 1_500_000) throw new HttpError(400, 'This test is too large to store. Use fewer or smaller pictures.');
+  return text;
+}
+
+async function loadTest(db, id) {
+  const row = await db.prepare('SELECT body FROM tests WHERE id = ?').bind(Number(id)).first();
+  if (!row) throw new HttpError(404, 'That test was not found.');
+  return JSON.parse(row.body);
+}
+
+const blankTest = (title) => {
+  const section = (name, kind, minutes) => ({
+    name, kind, routeAt: 0.6,
+    modules: Object.fromEntries(['first', 'easier', 'harder'].map((key) => [key, { minutes, questions: [] }])),
+  });
+  return { title, breakMinutes: 10, sections: [section('Reading and Writing', 'reading', 32), section('Math', 'math', 35)] };
+};
+
+async function adminApi(env, request, url, path, body) {
+  const db = env.DB;
+  if (path === 'admin/login') {
+    if (!env.ADMIN_USER || !env.ADMIN_PASSWORD) throw new HttpError(503, 'The admin account is not set up yet. Add ADMIN_USER and ADMIN_PASSWORD in the hosting settings.');
+    if (env.ADMIN_PASSWORD.length < 12) throw new HttpError(503, 'ADMIN_PASSWORD is too short. Use at least 12 characters.');
+    const passed = await limitGuessing(env, request);
+    const ok = (await same(body.user, env.ADMIN_USER)) & (await same(body.password, env.ADMIN_PASSWORD));
+    if (!ok) throw new HttpError(401, 'Wrong user name or password.');
+    await passed();
+    return json({ ok: true }, 200, { 'Set-Cookie': await sessionCookie(env, url, 'admin', 'admin') });
+  }
+  if (path === 'admin/logout') return json({ ok: true }, 200, { 'Set-Cookie': 'admin=; Path=/; Max-Age=0' });
+  if ((await sessionId(env, request, 'admin')) !== 'admin') throw new HttpError(401, 'Please sign in.');
+
+  if (path === 'admin/overview') {
+    const [students, tests, attempts] = await db.batch([
+      db.prepare('SELECT id, name, code FROM students ORDER BY name'),
+      db.prepare('SELECT id, title, open, require_seb AS requireSeb, (SELECT COUNT(*) FROM attempts WHERE test_id = tests.id) AS attempts FROM tests ORDER BY id DESC'),
+      db.prepare(`SELECT a.id, s.name AS student, t.title AS test, a.phase, a.stage, a.correct, a.total, a.leaves, a.released, a.seb, a.started, a.finished
+                  FROM attempts a JOIN students s ON s.id = a.student_id JOIN tests t ON t.id = a.test_id ORDER BY a.started DESC`),
+    ]);
+    return json({ students: students.results, tests: tests.results, attempts: attempts.results, desmosKey: await setting(db, 'desmos_key') });
+  }
+
+  if (path === 'admin/students/add') {
+    const names = (Array.isArray(body.names) ? body.names : []).map((n) => String(n).trim().slice(0, 80)).filter(Boolean).slice(0, 100);
+    if (!names.length) throw new HttpError(400, 'Type at least one name.');
+    await db.batch(names.map((name) => db.prepare('INSERT INTO students (name, code, created) VALUES (?, ?, ?)').bind(name, newCode(), Date.now())));
+    return json({ ok: true });
+  }
+  if (path === 'admin/students/remove') {
+    await db.batch([
+      db.prepare('DELETE FROM attempts WHERE student_id = ?').bind(Number(body.id)),
+      db.prepare('DELETE FROM students WHERE id = ?').bind(Number(body.id)),
+    ]);
+    return json({ ok: true });
+  }
+
+  if (path === 'admin/tests/add') {
+    const test = body.test ?? blankTest(String(body.title ?? '').trim());
+    if (body.test) check(validateTest(test));
+    const { meta } = await db.prepare('INSERT INTO tests (title, body, created) VALUES (?, ?, ?)').bind(testTitle(test), testBody(test), Date.now()).run();
+    return json({ id: meta.last_row_id });
+  }
+  if (path === 'admin/tests/save') {
+    const id = Number(body.id);
+    // One statement, so a student cannot start between the check and the save.
+    const { meta } = await db.prepare('UPDATE tests SET title = ?, body = ? WHERE id = ? AND open = 0 AND NOT EXISTS (SELECT 1 FROM attempts WHERE test_id = ?)')
+      .bind(testTitle(body.test), testBody(body.test), id, id).run();
+    if (!meta.changes) throw new HttpError(409, 'This test is open or already has results, so its questions are locked. Make a copy to change them.');
+    return json({ ok: true });
+  }
+  if (path === 'admin/tests/copy') {
+    const test = await loadTest(db, body.id);
+    test.title = `${test.title.slice(0, 110)} (copy)`;
+    const { meta } = await db.prepare('INSERT INTO tests (title, body, created) VALUES (?, ?, ?)').bind(test.title, testBody(test), Date.now()).run();
+    return json({ id: meta.last_row_id });
+  }
+  if (path === 'admin/tests/update') {
+    const column = { open: 'open', requireSeb: 'require_seb' }[body.field];
+    if (!column) throw new HttpError(400, 'Unknown setting.');
+    if (column === 'open' && body.value) check(validateTest(await loadTest(db, body.id)));
+    await db.prepare(`UPDATE tests SET ${column} = ? WHERE id = ?`).bind(body.value ? 1 : 0, Number(body.id)).run();
+    return json({ ok: true });
+  }
+  if (path === 'admin/tests/remove') {
+    await db.batch([
+      db.prepare('DELETE FROM attempts WHERE test_id = ?').bind(Number(body.id)),
+      db.prepare('DELETE FROM tests WHERE id = ?').bind(Number(body.id)),
+    ]);
+    return json({ ok: true });
+  }
+  if (path === 'admin/tests/get') return json(await loadTest(db, body.id));
+
+  if (path === 'admin/attempts/release') {
+    const value = body.value ? 1 : 0;
+    const where = body.testId ? 'test_id = ?' : 'id = ?';
+    await db.prepare(`UPDATE attempts SET released = ? WHERE ${where} AND phase = 'done'`).bind(value, Number(body.testId ?? body.id)).run();
+    return json({ ok: true });
+  }
+  if (path === 'admin/attempts/get') {
+    const row = await db.prepare(
+      `SELECT a.state, a.phase, a.released, a.started, a.finished, a.seb, s.name AS student, t.title, t.body FROM attempts a
+       JOIN students s ON s.id = a.student_id JOIN tests t ON t.id = a.test_id WHERE a.id = ?`,
+    ).bind(Number(body.id)).first();
+    if (!row) throw new HttpError(404, 'That result was not found.');
+    const state = JSON.parse(row.state);
+    return json({ student: row.student, title: row.title, phase: row.phase, released: row.released, started: row.started, finished: row.finished, seb: row.seb, leaves: state.leaves, result: report(JSON.parse(row.body), state) });
+  }
+  if (path === 'admin/attempts/reset') {
+    await db.prepare('DELETE FROM attempts WHERE id = ?').bind(Number(body.id)).run();
+    return json({ ok: true });
+  }
+  if (path === 'admin/settings') {
+    const key = String(body.desmosKey ?? '').trim();
+    if (key && !/^[A-Za-z0-9_-]{8,128}$/.test(key)) throw new HttpError(400, 'That does not look like a Desmos API key.');
+    await db.prepare("INSERT INTO settings (key, value) VALUES ('desmos_key', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(key).run();
+    return json({ ok: true });
+  }
+  throw new HttpError(404, 'Not found.');
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/^\/api\//, '');
+    try {
+      if (!url.pathname.startsWith('/api/')) return new Response('Not found', { status: 404 });
+      // JSON only: another site's form cannot send this type, so it cannot act for a signed-in user.
+      if (request.method !== 'POST' || !request.headers.get('Content-Type')?.startsWith('application/json')) throw new HttpError(405, 'Use a JSON POST.');
+      const limit = path.startsWith('admin/') ? 2_000_000 : 100_000;
+      if (Number(request.headers.get('Content-Length')) > limit) throw new HttpError(413, 'That is too large.');
+      const text = await request.text();
+      if (text.length > limit) throw new HttpError(413, 'That is too large.');
+      let body = null;
+      try { body = JSON.parse(text); } catch { /* answered below */ }
+      if (!body || typeof body !== 'object') throw new HttpError(400, 'Bad request.');
+      await prepare(env.DB);
+      return await (path.startsWith('admin/') ? adminApi : studentApi)(env, request, url, path, body);
+    } catch (error) {
+      if (error instanceof HttpError) return json({ error: error.message }, error.status);
+      console.error(error);
+      return json({ error: 'Something went wrong. Try again.' }, 500);
+    }
+  },
+};

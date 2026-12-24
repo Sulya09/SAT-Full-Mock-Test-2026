@@ -1,0 +1,156 @@
+// Pure exam rules: validating a test, grading, choosing the next module, stripping answers.
+
+export const STAGES = [
+  { section: 0, second: false },
+  { section: 0, second: true },
+  { section: 1, second: false },
+  { section: 1, second: true },
+];
+
+// College Board's eight content domains, in the order its score report lists them.
+export const DOMAINS = {
+  reading: ['Information and Ideas', 'Craft and Structure', 'Expression of Ideas', 'Standard English Conventions'],
+  math: ['Algebra', 'Advanced Math', 'Problem-Solving and Data Analysis', 'Geometry and Trigonometry'],
+};
+const BAR_SEGMENTS = 7;
+
+const LETTERS = ['A', 'B', 'C', 'D'];
+
+export function validateTest(test) {
+  const errors = [];
+  if (!test || typeof test !== 'object') return ['The file is not a test.'];
+  if (!test.title || typeof test.title !== 'string') errors.push('The test needs a title.');
+  if (!Array.isArray(test.sections) || test.sections.length !== 2) {
+    errors.push('The test needs exactly two sections: Reading and Writing, then Math.');
+    return errors;
+  }
+  test.sections.forEach((section, s) => {
+    const where = section?.name || `Section ${s + 1}`;
+    if (!section?.name) errors.push(`${where} needs a name.`);
+    if (!['reading', 'math'].includes(section?.kind)) errors.push(`${where}: kind must be "reading" or "math".`);
+    for (const key of ['first', 'easier', 'harder']) {
+      const module = section?.modules?.[key];
+      if (!module) { errors.push(`${where} is missing its "${key}" module.`); continue; }
+      if (!(module.minutes > 0)) errors.push(`${where}, ${key}: minutes must be above 0.`);
+      if (!Array.isArray(module.questions) || !module.questions.length) { errors.push(`${where}, ${key}: no questions.`); continue; }
+      module.questions.forEach((q, i) => {
+        const at = `${where}, ${key}, question ${i + 1}`;
+        if (typeof q?.prompt !== 'string' || !q.prompt) errors.push(`${at}: no prompt.`);
+        if (!DOMAINS[section.kind]?.includes(q?.domain)) errors.push(`${at}: choose its content domain.`);
+        if (q?.choices) {
+          if (!Array.isArray(q.choices) || q.choices.length !== 4) errors.push(`${at}: needs four choices.`);
+          if (!LETTERS.includes(q.answer)) errors.push(`${at}: the answer must be A, B, C or D.`);
+        } else if (!acceptedAnswers(q ?? {}).length) {
+          errors.push(`${at}: a typed-answer question needs at least one accepted answer.`);
+        }
+      });
+    }
+  });
+  return errors;
+}
+
+const acceptedAnswers = (q) => [q.answer].flat().filter((a) => a !== undefined && a !== null && a !== '').map(String);
+
+function toNumber(text) {
+  const t = text.replace(/\s|,|\$|%/g, '');
+  let m;
+  if ((m = /^(-?\d*\.?\d+)\/(\d*\.?\d+)$/.exec(t))) return Number(m[2]) === 0 ? NaN : Number(m[1]) / Number(m[2]);
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : NaN;
+}
+
+export function isCorrect(q, given) {
+  if (given === undefined || given === null || given === '') return false;
+  if (q.choices) return given === q.answer;
+  const text = String(given).trim();
+  const value = toNumber(text);
+  return acceptedAnswers(q).some((accepted) => {
+    if (accepted === text) return true;
+    const target = toNumber(accepted);
+    if (Number.isNaN(value) || Number.isNaN(target)) return false;
+    if (Math.abs(value - target) < 1e-9) return true;
+    // A long decimal may be cut off or rounded, as long as it fills the answer box.
+    const digits = /^-?\d*\.(\d+)$/.exec(text);
+    if (!digits || text.replace('-', '').length < 5) return false;
+    const scale = 10 ** digits[1].length;
+    return [Math.trunc(target * scale), Math.round(target * scale)].some((n) => Math.abs(n / scale - value) < 1e-9);
+  });
+}
+
+export function moduleFor(test, stage, routes) {
+  const { section, second } = STAGES[stage];
+  const key = second ? routes[section] ?? 'harder' : 'first';
+  return { section, key, number: second ? 2 : 1, module: test.sections[section].modules[key] };
+}
+
+export function gradeModule(module, responses = {}) {
+  const right = module.questions.map((q, i) => isCorrect(q, responses[i]?.a));
+  return { right, correct: right.filter(Boolean).length, total: right.length };
+}
+
+export function routeAfter(test, section, grade) {
+  const share = test.sections[section].routeAt ?? 0.6;
+  return grade.correct / grade.total >= share ? 'harder' : 'easier';
+}
+
+export function forStudent(test, stage, routes) {
+  const { section, number, module } = moduleFor(test, stage, routes);
+  return {
+    section: section + 1,
+    module: number,
+    name: test.sections[section].name,
+    kind: test.sections[section].kind,
+    minutes: module.minutes,
+    questions: module.questions.map(({ passage, prompt, choices, table, image, imageAlt }) =>
+      ({ passage, prompt, choices, table, image, imageAlt })),
+  };
+}
+
+// College Board does not publish how it turns right answers into a 200-800 score,
+// so this is a straight-line estimate. The easier second module caps it at 600.
+// It is left out for short sections, where a few questions would swing it too far.
+function estimate(correct, total, version) {
+  if (total < 40) return null;
+  const top = version === 'easier' ? 400 : 600;
+  return 200 + Math.round((top * correct) / total / 10) * 10;
+}
+
+export function report(test, state) {
+  const sections = test.sections.map((section, s) => {
+    const modules = [];
+    const domains = DOMAINS[section.kind].map((name) => ({ name, correct: 0, total: 0 }));
+    STAGES.forEach(({ section: at }, stage) => {
+      if (at !== s || !state.modules[stage]) return;
+      const { number, key, module } = moduleFor(test, stage, state.routes);
+      const { right, correct, total } = gradeModule(module, state.modules[stage].responses);
+      modules.push({
+        module: number, version: key, correct, total,
+        questions: module.questions.map((q, i) => {
+          const domain = domains.find((d) => d.name === q.domain);
+          domain.total++;
+          if (right[i]) domain.correct++;
+          return {
+            prompt: q.prompt, domain: q.domain, given: state.modules[stage].responses?.[i]?.a ?? '',
+            answer: q.choices ? q.answer : acceptedAnswers(q).join(' or '), right: right[i],
+          };
+        }),
+      });
+    });
+    const sum = (key) => modules.reduce((n, m) => n + m[key], 0);
+    const total = sum('total');
+    for (const d of domains) {
+      d.percent = total ? Math.round((100 * d.total) / total) : 0;
+      d.bar = d.total ? Math.round((BAR_SEGMENTS * d.correct) / d.total) : 0;
+    }
+    return {
+      name: section.name, modules, domains, correct: sum('correct'), total,
+      estimate: modules.length === 2 ? estimate(sum('correct'), total, modules[1].version) : null,
+    };
+  });
+  const both = sections.every((s) => s.estimate !== null);
+  return {
+    sections, segments: BAR_SEGMENTS,
+    correct: sections.reduce((n, s) => n + s.correct, 0),
+    total: sections.reduce((n, s) => n + s.total, 0),
+    estimate: both ? sections[0].estimate + sections[1].estimate : null,
+  };
+}
