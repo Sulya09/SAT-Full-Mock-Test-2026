@@ -128,7 +128,7 @@ async function storeAttempt(env, a) {
   const { meta } = await env.DB.prepare(
     `UPDATE attempts SET stage = ?, phase = ?, phase_started = ?, state = ?, correct = ?, total = ?, leaves = ?, finished = ?, seen = ?, version = version + 1
      WHERE id = ? AND version = ?`,
-  ).bind(a.stage, a.phase, a.phase_started, JSON.stringify(a.state), a.correct ?? null, a.total ?? null, a.state.leaves.length, a.finished ?? null, Date.now(), a.id, a.version).run();
+  ).bind(a.stage, a.phase, a.phase_started, JSON.stringify(a.state), a.correct ?? null, a.total ?? null, a.state.leaves.filter((l) => !l.calc).length, a.finished ?? null, Date.now(), a.id, a.version).run();
   return meta.changes === 1;
 }
 
@@ -185,12 +185,13 @@ function record(a, body) {
     // Sent once when the student leaves and again when they return, now with the time away.
     const known = a.state.leaves.find((l) => l.id === id);
     if (known) known.ms = Math.max(known.ms, ms);
-    else addLeave(a, id, String(e.why ?? '').slice(0, 60), ms);
+    // Using the calculator window is not leaving, and only Math has one.
+    else addLeave(a, id, String(e.why ?? '').slice(0, 60), ms, e.calc === true && a.stage >= 2);
   }
 }
 
-function addLeave(a, id, why, ms) {
-  if (a.state.leaves.length < 300) a.state.leaves.push({ id, at: Date.now() - ms, ms, why, stage: a.stage });
+function addLeave(a, id, why, ms, calc = false) {
+  if (a.state.leaves.length < 300) a.state.leaves.push({ id, at: Date.now() - ms, ms, why, stage: a.stage, ...(calc ? { calc } : {}) });
 }
 
 async function studentApi(env, request, url, path, body) {

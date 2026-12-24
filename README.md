@@ -23,7 +23,9 @@ A website can fill the screen, block shortcuts and record every exit. It cannot 
 
 ## Calculator
 
-Students get a built-in graphing calculator until a Desmos API key is saved under Settings in `/admin`.
+In Math, the Calculator button opens the official College Board version of Desmos (`desmos.com/testing/collegeboard/graphing`) in its own window. Desmos's [terms](https://www.desmos.com/terms) allow teachers to use it with their students for free, but not to frame it in another site. With a Desmos API key saved under Settings in `/admin`, the calculator sits inside the test page instead.
+
+While the Desmos window is open, switching windows is not flagged. The tutor sees the total time spent away from the test page. Safe Exam Browser closes that gap.
 
 ## Work on it
 

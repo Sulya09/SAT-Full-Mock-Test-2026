@@ -1,5 +1,5 @@
 import { api, brand, el, figure, rich, richLine, scoreReport } from './common.js';
-import { mountCalculator } from './calculator.js';
+import { embedDesmos, openDesmos } from './calculator.js';
 import * as lock from './lockdown.js';
 
 const app = document.getElementById('app');
@@ -55,6 +55,7 @@ function instructions(t) {
     el('li', {}, 'Reading and Writing comes first, then a break, then Math. Each section has two modules.'),
     el('li', {}, 'You can move around inside a module. Once it ends, you cannot go back to it.'),
     el('li', {}, 'The clock keeps running if you close the page. When time runs out, your answers are sent.'),
+    el('li', {}, desmosKey ? 'In Math, press Calculator for the Desmos graphing calculator.' : 'In Math, press Calculator to open the official Desmos calculator in its own window. If your browser asks, allow pop-ups for this site.'),
     el('li', {}, 'The test fills the screen. If you leave it, your tutor sees when and for how long.'),
     el('li', {}, 'Close other apps and turn off notifications before you start.')),
   error, el('div', { class: 'row' }, el('button', { onclick: home }, 'Back'),
@@ -156,6 +157,7 @@ function exam(a) {
   }
   async function submit() {
     if (ended) return;
+    lock.closeHelper();
     ended = true;
     clearTimeout(timer);
     clearInterval(ticking);
@@ -180,7 +182,7 @@ function exam(a) {
   const time = el('span', { class: 'time', role: 'timer' });
   const hide = el('button', { class: 'small', onclick: () => { hideClock = !hideClock; tick(); } }, 'Hide');
   const tool = (label, icon, onclick) => el('button', { class: 'tool', onclick, 'aria-pressed': 'false' }, el('span', { 'aria-hidden': 'true' }, icon), label);
-  const calcButton = tool('Calculator', '▦', () => toggle(calculator, calcButton));
+  const calcButton = tool('Calculator', '▦', useCalculator);
   const refButton = tool('Reference', 'x²', () => toggle(reference, refButton));
   const markButton = tool('Highlights & Notes', '✎', () => { highlighting = !highlighting; markButton.setAttribute('aria-pressed', highlighting); hint.hidden = !highlighting; picker.hidden = true; });
   const lineButton = tool('Line Reader', '☰', () => { ruler.hidden = !ruler.hidden; lineButton.setAttribute('aria-pressed', !ruler.hidden); });
@@ -192,6 +194,10 @@ function exam(a) {
     el('div', { class: 'title' }, el('strong', {}, `Section ${module.section}, Module ${module.module}: ${module.name}`), directions),
     el('div', { class: 'timer' }, time, hide),
     el('div', { class: 'tools' }, isMath ? [calcButton, refButton] : [markButton], lineButton));
+  const message = el('div', { class: 'five', role: 'alert', hidden: true }, el('span'), el('button', { class: 'small', onclick: () => { message.hidden = true; } }, 'Close'));
+  const calcSide = el('div', { class: 'calc-side', hidden: true }, el('div', {}, el('p', {}, 'Desmos is open in its own window. If it slips behind this one, bring it back here.'),
+    el('div', { class: 'row' }, el('button', { class: 'primary', onclick: () => lock.showHelper() }, 'Show Desmos'),
+      el('button', { onclick: async () => { await lock.enter(); lock.closeHelper(); } }, 'Close Desmos'))));
   const hint = el('div', { class: 'hint', hidden: true }, 'Select text in the passage to highlight it or add a note. Click a highlight to change it.');
   const stage = el('div', { class: 'stage' });
   const back = el('button', { class: 'primary', onclick: () => go(reviewing ? count - 1 : current - 1) }, 'Back');
@@ -207,12 +213,39 @@ function exam(a) {
   const away = el('div', { class: 'away', role: 'alertdialog', 'aria-modal': 'true', hidden: true });
   let reviewing = false;
 
-  let calculatorReady = false;
   function toggle(target, button) {
     target.hidden = !target.hidden;
     button.setAttribute('aria-pressed', !target.hidden);
-    if (target === calculator && !calculatorReady) { calculatorReady = true; mountCalculator(calculator.querySelector('.panel-body'), desmosKey); }
   }
+
+  let embedded = false;
+  let embedFailed = false;
+  async function useCalculator() {
+    if (!desmosKey || embedFailed) return openWindow();
+    toggle(calculator, calcButton);
+    if (embedded) return;
+    embedded = true;
+    try { await embedDesmos(calculator.querySelector('.panel-body'), desmosKey); } catch (err) {
+      console.warn(err);
+      embedFailed = true;
+      if (!calculator.hidden) toggle(calculator, calcButton);
+      tell('The calculator did not load here. Press Calculator again to open it in its own window.');
+    }
+  }
+  function openWindow() {
+    if (lock.helperOpen()) return lock.showHelper();
+    const win = openDesmos();
+    // Safe Exam Browser opens the window but may not hand it back to the page.
+    if (!win && !lock.inSeb) return tell('Your browser blocked the calculator window. Allow pop-ups for this site, then press Calculator again.');
+    lock.allowWindow(win, (entry) => { leaves.push(entry); changed(0); if (!lock.helperOpen()) beside(false); });
+    beside(true);
+  }
+  function beside(on) {
+    calcButton.setAttribute('aria-pressed', on);
+    app.classList.toggle('beside', on);
+    calcSide.hidden = !on;
+  }
+  function tell(text) { message.firstChild.textContent = text; message.hidden = false; }
 
   function go(i) {
     reviewing = i >= count;
@@ -380,7 +413,7 @@ function exam(a) {
 
   app.className = 'exam';
   clearInterval(ticking);
-  app.replaceChildren(header, notice, alertBox, hint, stage, menu, footer, calculator, reference, ruler, picker, away);
+  app.replaceChildren(header, notice, alertBox, message, hint, stage, calcSide, menu, footer, calculator, reference, ruler, picker, away);
   draw();
   tick();
   let beats = 0;
@@ -388,13 +421,11 @@ function exam(a) {
 
   lock.start({
     leave(entry) {
-      const { why } = entry;
       // Report it now: a student who never comes back is still recorded.
-      leaves.push(entry);
-      changed(0);
+      if (entry) { leaves.push(entry); changed(0); }
       app.querySelector('dialog')?.remove();
-      away.replaceChildren(el('div', { class: 'card' }, el('h1', {}, 'You left the test'),
-        el('p', {}, `${why}. Your tutor will see this. The clock is still running.`),
+      away.replaceChildren(el('div', { class: 'card' }, el('h1', {}, entry ? 'You left the test' : 'Go back to full screen'),
+        el('p', {}, entry ? `${entry.why}. Your tutor will see this. The clock is still running.` : 'The clock is still running.'),
         el('button', { class: 'primary', onclick: () => lock.comeBack() }, 'Return to the test')));
       away.hidden = false;
       for (const part of [header, stage, footer]) part.inert = true;
@@ -402,8 +433,7 @@ function exam(a) {
     back(entry) {
       away.hidden = true;
       for (const part of [header, stage, footer]) part.inert = false;
-      leaves.push(entry);
-      changed(0);
+      if (entry) { leaves.push(entry); changed(0); }
     },
   });
 }

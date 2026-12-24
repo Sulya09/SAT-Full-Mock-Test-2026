@@ -17,6 +17,8 @@ ok('resume outside the break ignored',(await call(`student/attempt/${id}/resume`
 for(const [n,b] of [['nulls',{stage:0,responses:null,leaves:[null,1,'x',{}]}],['wrong types',{stage:0,responses:{0:{a:{x:1},x:'zz',m:[]},1:5,'__proto__':{a:'A'}},leaves:{length:9}}],['array',[]],['deep string','"x"'],['bad json','{'],['null','null']]){const r=await call(`student/attempt/${id}/save`,b,s1);ok('malformed save: '+n,r.s<500,r.s)}
 ok('huge body refused',(await call(`student/attempt/${id}/save`,{x:'a'.repeat(200000)},s1)).s===413);
 await call(`student/attempt/${id}/save`,{stage:0,responses:{0:{a:'A'}},leaves:[{id:'q',why:'<script>alert(1)</script>',ms:5}]},s1);
+await call(`student/attempt/${id}/save`,{stage:0,leaves:[{id:'fake',why:'x',ms:9,calc:true}]},s1);
+ok('an exit outside Math cannot pass as calculator use',(await call('admin/overview',{},admin)).j.attempts.find(x=>x.id===id).leaves===3);
 // race: slow saves around a submit must not roll the module back
 const race=await Promise.all([...Array(6)].map((_,i)=>call(`student/attempt/${id}/${i==2?'submit':'save'}`,{stage:0,responses:{0:{a:'A'}}},s1)));
 const after=await call(`student/attempt/${id}/save`,{stage:9},s1); ok('saves racing a submit keep the new module',after.j.stage===1,race.map(r=>r.s).join());
