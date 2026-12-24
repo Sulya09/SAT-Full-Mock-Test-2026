@@ -13,8 +13,8 @@ Independent practice site. Not affiliated with or endorsed by College Board. SAT
 
 ## Put it online (free Cloudflare account)
 
-1. In the Cloudflare dashboard, create a Worker by importing this repository. The first deploy also creates the database.
-2. In the Worker's settings, add two secrets: `ADMIN_USER` and `ADMIN_PASSWORD` (at least 12 characters). Changing the password signs everyone out.
+1. Open [the deploy page](https://deploy.workers.cloudflare.com/?url=https://github.com/Sulya09/SAT-Full-Mock-Test-2026) and sign in to Cloudflare. It makes a copy of this repository in your GitHub account and creates the database.
+2. Fill in `ADMIN_USER` and `ADMIN_PASSWORD` (at least 12 characters) and deploy. You can change both later in the Worker's settings. Changing the password signs everyone out.
 3. Open `/admin` on the new address, add students, and open a test.
 
 ## Lockdown
@@ -28,7 +28,7 @@ Students get a built-in graphing calculator until a Desmos API key is saved unde
 ## Work on it
 
     npm install
-    cp .dev.vars.example .dev.vars
+    cp .dev.vars.example .dev.vars   # then set ADMIN_PASSWORD
     npm run dev        # http://localhost:8787
     npm test
     node test/security.mjs   # attacks the local copy; see the first line of the file
