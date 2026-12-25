@@ -1,10 +1,10 @@
 import { api, brand, el, figure, rich, richLine, scoreReport } from './common.js';
-import { embedDesmos, openDesmos } from './calculator.js';
+import { loadDesmos, showDesmos } from './calculator.js';
 import * as lock from './lockdown.js';
 
 const app = document.getElementById('app');
 const LETTERS = ['A', 'B', 'C', 'D'];
-let desmosKey = '';
+let desmosUrl = '';
 let ticking = null;
 
 const show = (...nodes) => { clearInterval(ticking); app.className = ''; app.replaceChildren(...nodes); };
@@ -38,7 +38,7 @@ async function home() {
     if (err.status === 401) return signIn();
     return show(card(el('h1', {}, 'Cannot reach the site'), el('p', {}, err.message), el('button', { class: 'primary', onclick: home }, 'Try again')));
   }
-  desmosKey = data.desmosKey;
+  desmosUrl = data.desmosUrl;
   const status = (t) => {
     if (t.phase === 'done') return t.released ? el('button', { onclick: () => open(t) }, 'See my score') : el('span', { class: 'quiet' }, 'Finished. Your tutor has not released the score yet.');
     if (t.requireSeb && !lock.inSeb) return el('span', { class: 'quiet' }, 'Opens only in Safe Exam Browser. Use the exam file from your tutor.');
@@ -51,14 +51,18 @@ async function home() {
 
 function instructions(t) {
   const error = problem();
+  const noCalculator = problem();
+  const tryDesmos = () => loadDesmos(desmosUrl).then(() => noCalculator.replaceChildren(), () => noCalculator.replaceChildren(
+    'The Desmos calculator did not load on this device. Tell your tutor before you start. ', el('button', { class: 'small', onclick: tryDesmos }, 'Try again')));
+  tryDesmos();
   show(card(el('h1', {}, t.title), el('ul', {},
     el('li', {}, 'Reading and Writing comes first, then a break, then Math. Each section has two modules.'),
     el('li', {}, 'You can move around inside a module. Once it ends, you cannot go back to it.'),
     el('li', {}, 'The clock keeps running if you close the page. When time runs out, your answers are sent.'),
-    el('li', {}, desmosKey ? 'In Math, press Calculator for the Desmos graphing calculator.' : 'In Math, press Calculator to open the official Desmos calculator in its own window. If your browser asks, allow pop-ups for this site.'),
+    el('li', {}, 'In Math, press Calculator for the Desmos graphing calculator.'),
     el('li', {}, 'The test fills the screen. If you leave it, your tutor sees when and for how long.'),
     el('li', {}, 'Close other apps and turn off notifications before you start.')),
-  error, el('div', { class: 'row' }, el('button', { onclick: home }, 'Back'),
+  noCalculator, error, el('div', { class: 'row' }, el('button', { onclick: home }, 'Back'),
     el('button', { class: 'primary', onclick: async () => { const e = await open(t); if (e) error.textContent = e; } }, 'Start the test'))));
 }
 
@@ -69,6 +73,7 @@ async function open(t) {
 
 function route(attempt) {
   if (attempt.phase === 'done') return finished(attempt);
+  loadDesmos(desmosUrl).catch(() => {}); // early, so it is there when Math starts
   if (attempt.phase === 'break') return breakTime(attempt);
   exam(attempt);
 }
@@ -108,6 +113,7 @@ function exam(a) {
   const responses = saved.unsent ? saved.responses : a.responses;
   const marks = saved.marks ?? {}; // highlights and notes, per question
   let leaves = saved.leaves ?? [];
+  let calcFailed = false;
   let current = Math.min(saved.current ?? 0, count - 1);
   let eliminating = false;
   let highlighting = false;
@@ -132,7 +138,7 @@ function exam(a) {
       const sent = leaves.slice();
       const snapshot = JSON.stringify(responses);
       try {
-        const reply = await api(`student/attempt/${a.id}/save`, { stage: a.stage, responses: JSON.parse(snapshot), leaves: sent });
+        const reply = await api(`student/attempt/${a.id}/save`, { stage: a.stage, responses: JSON.parse(snapshot), leaves: sent, noCalculator: calcFailed });
         if (ended) return;
         leaves = leaves.filter((l) => !sent.includes(l));
         notice.hidden = true;
@@ -157,7 +163,6 @@ function exam(a) {
   }
   async function submit() {
     if (ended) return;
-    lock.closeHelper();
     ended = true;
     clearTimeout(timer);
     clearInterval(ticking);
@@ -165,7 +170,7 @@ function exam(a) {
     app.replaceChildren(card(el('h1', {}, 'This module is over'), el('p', {}, 'Sending your answers. Do not close or refresh this page.'), notice), away);
     for (;;) {
       try {
-        const reply = await api(`student/attempt/${a.id}/submit`, { stage: a.stage, responses, leaves });
+        const reply = await api(`student/attempt/${a.id}/submit`, { stage: a.stage, responses, leaves, noCalculator: calcFailed });
         leaves = [];
         store.drop(key);
         return route(reply);
@@ -195,9 +200,6 @@ function exam(a) {
     el('div', { class: 'timer' }, time, hide),
     el('div', { class: 'tools' }, isMath ? [calcButton, refButton] : [markButton], lineButton));
   const message = el('div', { class: 'five', role: 'alert', hidden: true }, el('span'), el('button', { class: 'small', onclick: () => { message.hidden = true; } }, 'Close'));
-  const calcSide = el('div', { class: 'calc-side', hidden: true }, el('div', {}, el('p', {}, 'Desmos is open in its own window. If it slips behind this one, bring it back here.'),
-    el('div', { class: 'row' }, el('button', { class: 'primary', onclick: () => lock.showHelper() }, 'Show Desmos'),
-      el('button', { onclick: async () => { await lock.enter(); lock.closeHelper(); } }, 'Close Desmos'))));
   const hint = el('div', { class: 'hint', hidden: true }, 'Select text in the passage to highlight it or add a note. Click a highlight to change it.');
   const stage = el('div', { class: 'stage' });
   const back = el('button', { class: 'primary', onclick: () => go(reviewing ? count - 1 : current - 1) }, 'Back');
@@ -206,6 +208,8 @@ function exam(a) {
   const menu = el('div', { class: 'menu', hidden: true });
   const footer = el('footer', { class: 'bottom' }, brand(), where, el('div', { class: 'row' }, back, next));
   const calculator = panel('Calculator', 'calculator', () => toggle(calculator, calcButton));
+  const calcBody = calculator.querySelector('.panel-body');
+  let calcState = '';
   const reference = panel('Reference sheet', 'reference', () => toggle(reference, refButton));
   reference.querySelector('.panel-body').append(referenceSheet());
   const ruler = lineReader();
@@ -218,32 +222,26 @@ function exam(a) {
     button.setAttribute('aria-pressed', !target.hidden);
   }
 
-  let embedded = false;
-  let embedFailed = false;
-  async function useCalculator() {
-    if (!desmosKey || embedFailed) return openWindow();
-    toggle(calculator, calcButton);
-    if (embedded) return;
-    embedded = true;
-    try { await embedDesmos(calculator.querySelector('.panel-body'), desmosKey); } catch (err) {
+  // A module without a calculator is not the student's fault, so the tutor hears about it too.
+  async function prepareCalculator() {
+    calcState = 'loading';
+    calcBody.replaceChildren(el('p', { class: 'calc-note' }, 'Loading Desmos…'));
+    try {
+      await showDesmos(calcBody, desmosUrl);
+      calcState = 'ready';
+      if (calcFailed) { calcFailed = false; message.hidden = true; changed(0); }
+    } catch (err) {
       console.warn(err);
-      embedFailed = true;
+      calcState = 'failed';
+      calcFailed = true;
+      changed(0);
       if (!calculator.hidden) toggle(calculator, calcButton);
-      tell('The calculator did not load here. Press Calculator again to open it in its own window.');
+      tell('The Desmos calculator did not load. Press Calculator to try again, and tell your tutor.');
     }
   }
-  function openWindow() {
-    if (lock.helperOpen()) return lock.showHelper();
-    const win = openDesmos();
-    // Safe Exam Browser opens the window but may not hand it back to the page.
-    if (!win && !lock.inSeb) return tell('Your browser blocked the calculator window. Allow pop-ups for this site, then press Calculator again.');
-    lock.allowWindow(win, (entry) => { leaves.push(entry); changed(0); if (!lock.helperOpen()) beside(false); });
-    beside(true);
-  }
-  function beside(on) {
-    calcButton.setAttribute('aria-pressed', on);
-    app.classList.toggle('beside', on);
-    calcSide.hidden = !on;
+  function useCalculator() {
+    toggle(calculator, calcButton);
+    if (!calculator.hidden && calcState === 'failed') prepareCalculator();
   }
   function tell(text) { message.firstChild.textContent = text; message.hidden = false; }
 
@@ -413,9 +411,10 @@ function exam(a) {
 
   app.className = 'exam';
   clearInterval(ticking);
-  app.replaceChildren(header, notice, alertBox, message, hint, stage, calcSide, menu, footer, calculator, reference, ruler, picker, away);
+  app.replaceChildren(header, notice, alertBox, message, hint, stage, menu, footer, calculator, reference, ruler, picker, away);
   draw();
   tick();
+  if (isMath) prepareCalculator();
   let beats = 0;
   ticking = setInterval(() => { tick(); if (++beats % 40 === 0 && !ended) save(); }, 500);
 
@@ -428,11 +427,11 @@ function exam(a) {
         el('p', {}, entry ? `${entry.why}. Your tutor will see this. The clock is still running.` : 'The clock is still running.'),
         el('button', { class: 'primary', onclick: () => lock.comeBack() }, 'Return to the test')));
       away.hidden = false;
-      for (const part of [header, stage, footer]) part.inert = true;
+      for (const part of [header, stage, footer, calculator]) part.inert = true;
     },
     back(entry) {
       away.hidden = true;
-      for (const part of [header, stage, footer]) part.inert = false;
+      for (const part of [header, stage, footer, calculator]) part.inert = false;
       if (entry) { leaves.push(entry); changed(0); }
     },
   });
@@ -460,6 +459,7 @@ function panel(title, name, close) {
     node.style.left = `${Math.max(0, Math.min(innerWidth - 120, x))}px`;
     node.style.top = `${Math.max(0, Math.min(innerHeight - 60, y))}px`;
     node.style.right = 'auto';
+    node.classList.add('moved');
   });
   return node;
 }

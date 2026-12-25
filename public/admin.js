@@ -9,6 +9,9 @@ const DOMAINS = {
 const MODULES = { first: 'Module 1', easier: 'Module 2, easier', harder: 'Module 2, harder' };
 let data = null;
 let tab = 'results';
+let desmosChecked = 0;
+const desmosWarning = el('p', { class: 'error', role: 'alert', hidden: true });
+const desmosState = el('p', { role: 'status' });
 
 const show = (...nodes) => app.replaceChildren(...nodes);
 const date = (t) => (t ? new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
@@ -61,6 +64,22 @@ function signIn() {
 async function refresh() {
   try { data = await api('admin/overview'); } catch (err) { if (err.status === 401) return signIn(); throw err; }
   draw();
+  if (Date.now() - desmosChecked > 5 * 60_000) checkDesmos();
+}
+
+// Without Desmos, students have no calculator, so trouble shows on every tab before a test starts.
+async function checkDesmos() {
+  desmosChecked = Date.now();
+  desmosState.textContent = 'Checking Desmos…';
+  const { state } = await api('admin/desmos').catch(() => ({ state: 'unreachable' }));
+  const text = {
+    working: 'Desmos is working.',
+    refused: 'Desmos refuses the calculator key. Students have no calculator in Math until you save a working key under Settings.',
+    unreachable: 'The site could not reach Desmos just now, so the calculator may not load for students. Check again before a test.',
+  }[state];
+  desmosState.textContent = state === 'working' ? `${text} Checked ${date(Date.now())}.` : text;
+  desmosWarning.textContent = text;
+  desmosWarning.hidden = state === 'working';
 }
 
 function draw() {
@@ -69,7 +88,7 @@ function draw() {
     el('div', { class: 'admin-top' }, brand(), el('nav', {}, Object.entries(tabs).map(([id, name]) =>
       el('button', { 'aria-current': id === tab ? 'page' : null, onclick: () => { tab = id; refresh().catch(fail); } }, name))),
     el('button', { class: 'link', onclick: async () => { await api('admin/logout').catch(() => {}); signIn(); } }, 'Sign out')),
-    { results, students, tests, settings }[tab]()));
+    desmosWarning, { results, students, tests, settings }[tab]()));
 }
 
 // ---------- results ----------
@@ -80,7 +99,8 @@ function results() {
     el('p', {}, data.attempts.length ? `${data.attempts.length} ${data.attempts.length === 1 ? 'attempt' : 'attempts'}, ${flagged} flagged for leaving the test.` : 'No one has started a test yet. Add students, then open a test.'),
     data.attempts.length ? [table(['Student', 'Test', 'Status', 'Correct', 'Left the test', 'Lockdown', 'Score visible to student', ''], data.attempts.map((a) => el('tr', { class: a.leaves ? 'flagged' : '' },
       el('td', {}, a.student), el('td', {}, a.test),
-      el('td', {}, a.phase === 'done' ? `Finished ${date(a.finished)}` : a.phase === 'break' ? 'On break' : `Section ${a.stage < 2 ? 1 : 2}, Module ${(a.stage % 2) + 1}`),
+      el('td', {}, a.phase === 'done' ? `Finished ${date(a.finished)}` : a.phase === 'break' ? 'On break' : `Section ${a.stage < 2 ? 1 : 2}, Module ${(a.stage % 2) + 1}`,
+        a.noCalculator ? el('div', { class: 'error' }, 'Calculator did not load') : null),
       el('td', {}, a.phase === 'done' ? `${a.correct} of ${a.total}` : ''),
       el('td', {}, a.leaves ? el('span', { class: 'flag-pill' }, `⚑ ${a.leaves} ${a.leaves === 1 ? 'time' : 'times'}`) : 'No'),
       el('td', {}, a.seb ? 'Safe Exam Browser' : 'Browser only'),
@@ -103,8 +123,6 @@ function exportCsv() {
 
 async function detail(id) {
   const a = await api('admin/attempts/get', { id });
-  const exits = a.leaves.filter((l) => !l.calc);
-  const calculator = a.leaves.filter((l) => l.calc);
   const stage = (n) => (n < 2 ? 'Reading and Writing' : 'Math') + `, Module ${(n % 2) + 1}`;
   show(el('div', { class: 'page' }, el('button', { class: 'link', onclick: () => refresh().catch(fail) }, 'Back to results'),
     el('h1', {}, a.student), el('p', {}, `${a.title}. Started ${date(a.started)}${a.finished ? `, finished ${date(a.finished)}` : ', still in progress'}.`),
@@ -112,9 +130,9 @@ async function detail(id) {
       a.phase === 'done' ? toggle(a.released, 'Score released to student', 'Score hidden from student', async (value) => { try { await api('admin/attempts/release', { id, value }); await detail(id); } catch (err) { fail(err); } }) : null,
       el('button', { class: 'danger', onclick: () => confirmThen('Delete this attempt?', `${a.student} will be able to take this test again. The answers and score are deleted for good.`, 'Delete attempt', () => api('admin/attempts/reset', { id })) }, 'Delete and allow a retake')),
     el('h2', {}, 'Leaving the test'),
-    exits.length ? table(['When', 'Away for', 'What happened', 'During'], exits.map((l) => el('tr', {}, el('td', {}, date(l.at)), el('td', {}, seconds(l.ms)), el('td', {}, l.why), el('td', {}, stage(l.stage)))))
+    a.leaves.length ? table(['When', 'Away for', 'What happened', 'During'], a.leaves.map((l) => el('tr', {}, el('td', {}, date(l.at)), el('td', {}, seconds(l.ms)), el('td', {}, l.why), el('td', {}, stage(l.stage)))))
       : el('p', {}, 'Never left the test screen.'),
-    calculator.length ? el('p', {}, `Opened the Desmos window ${calculator.length} ${calculator.length === 1 ? 'time' : 'times'} and spent ${seconds(calculator.reduce((n, l) => n + l.ms, 0))} away from the test page while it was open. The site cannot see what was on the screen in that time.`) : null,
+    a.noCalculator ? [el('h2', {}, 'Calculator'), el('p', {}, `Desmos did not load for this student in ${stage(a.noCalculator.stage)}, at ${date(a.noCalculator.at)}. ${a.noCalculator.until ? `It loaded ${seconds(a.noCalculator.until - a.noCalculator.at)} later.` : 'It had still not loaded when the site last heard from this student.'}`)] : null,
     a.result.total ? scoreReport(a.result) : el('p', {}, 'No finished module yet.')));
 }
 
@@ -265,11 +283,17 @@ async function shrink(file) {
 
 function settings() {
   const key = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', value: data.desmosKey });
+  const saved = el('p', { role: 'status' });
   const quit = el('input', { type: 'text', autocomplete: 'off', minlength: '4', required: true });
-  const said = el('p', { role: 'status' });
   return el('section', {}, el('h1', {}, 'Settings'),
-    el('form', { onsubmit: async (e) => { e.preventDefault(); try { await api('admin/settings', { desmosKey: key.value }); said.textContent = key.value.trim() ? 'Saved. Desmos now opens inside the test page.' : 'Saved. Desmos opens in its own window.'; } catch (err) { fail(err); } } },
-      el('h2', {}, 'Desmos calculator'), field('Desmos API key', key, 'Optional. Without a key, the official College Board version of Desmos opens in its own window. With a key, it sits inside the test page.'), el('button', { class: 'primary' }, 'Save'), said),
+    el('form', { onsubmit: async (e) => {
+      e.preventDefault();
+      saved.textContent = '';
+      try { await api('admin/settings', { desmosKey: key.value }); saved.textContent = 'Saved.'; await checkDesmos(); } catch (err) { fail(err); }
+    } },
+      el('h2', {}, 'Desmos calculator'), desmosState,
+      field('Your Desmos API key', key, 'If this is empty, the site uses the demo key that Desmos publishes. Desmos means it for development, not for live sites, and can switch it off at any time. When Desmos gives you your own key, paste it here.'),
+      el('div', { class: 'row' }, el('button', { class: 'primary' }, 'Save'), el('button', { type: 'button', onclick: checkDesmos }, 'Check Desmos now')), saved),
     el('form', { onsubmit: async (e) => { e.preventDefault(); try { download('high-score-exam.seb', await sebFile(location.origin, quit.value)); } catch (err) { fail(err); } } },
       el('h2', {}, 'Safe Exam Browser'),
       el('p', {}, 'A website alone can only notice when a student leaves. Safe Exam Browser is a separate free app for Windows, Mac and iPad that blocks other apps during the test. Students install it, then open the exam file below. Turn on "Required" next to a test to refuse any other browser.'),

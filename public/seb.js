@@ -15,10 +15,8 @@ export async function sebFile(origin, quitPassword) {
     browserViewMode: 1,
     showTaskBar: true,
     browserWindowAllowReload: true,
-    newBrowserWindowByLinkPolicy: 2, // the Desmos window; its page has no links that lead elsewhere
-    newBrowserWindowByScriptPolicy: 2,
-    newBrowserWindowByLinkWidth: '50%',
-    newBrowserWindowByLinkPositioning: 2,
+    newBrowserWindowByLinkPolicy: 0, // no second window
+    newBrowserWindowByScriptPolicy: 0,
     allowSwitchToApplications: false,
     allowSpellCheck: false,
     allowDictionaryLookup: false,

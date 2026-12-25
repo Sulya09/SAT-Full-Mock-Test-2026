@@ -7,7 +7,7 @@ await call('admin/students/add',{names:['<img src=x onerror=alert(1)>',"Bob'); D
 let o=(await call('admin/overview',{},admin)).j; const T=o.tests[0].id;
 await call('admin/tests/update',{id:T,field:'open',value:true},admin);
 const [s1,s2]=await Promise.all(o.students.map(async s=>(await call('student/login',{code:s.code})).c));
-const adminPaths=['overview','students/add','students/remove','tests/add','tests/save','tests/copy','tests/update','tests/remove','tests/get','attempts/get','attempts/release','attempts/reset','settings'];
+const adminPaths=['overview','students/add','students/remove','tests/add','tests/save','tests/copy','tests/update','tests/remove','tests/get','attempts/get','attempts/release','attempts/reset','settings','desmos'];
 for(const [n,c] of [['no cookie',''],['student cookie',s1],['student cookie renamed',s1.replace(/^student=/,'admin=')],['role edited',s1.replace(/student/g,'admin')],['garbage','admin=admin.admin.99999999999999.00']]) { const r=await Promise.all(adminPaths.map(p=>call('admin/'+p,{id:1},c))); ok(`admin API refused: ${n}`,r.every(x=>x.s===401),r.map(x=>x.s).join()); }
 const a1=(await call('student/start',{testId:T},s1)); const id=a1.j.id;
 ok('no answers or domains sent to student',!/"(answer|domain|correct)"/.test(a1.t));
@@ -18,13 +18,13 @@ for(const [n,b] of [['nulls',{stage:0,responses:null,leaves:[null,1,'x',{}]}],['
 ok('huge body refused',(await call(`student/attempt/${id}/save`,{x:'a'.repeat(200000)},s1)).s===413);
 await call(`student/attempt/${id}/save`,{stage:0,responses:{0:{a:'A'}},leaves:[{id:'q',why:'<script>alert(1)</script>',ms:5}]},s1);
 await call(`student/attempt/${id}/save`,{stage:0,leaves:[{id:'fake',why:'x',ms:9,calc:true}]},s1);
-ok('an exit outside Math cannot pass as calculator use',(await call('admin/overview',{},admin)).j.attempts.find(x=>x.id===id).leaves===3);
+ok('an exit cannot pass as calculator use',(await call('admin/overview',{},admin)).j.attempts.find(x=>x.id===id).leaves===3);
 // race: slow saves around a submit must not roll the module back
 const race=await Promise.all([...Array(6)].map((_,i)=>call(`student/attempt/${id}/${i==2?'submit':'save'}`,{stage:0,responses:{0:{a:'A'}}},s1)));
 const after=await call(`student/attempt/${id}/save`,{stage:9},s1); ok('saves racing a submit keep the new module',after.j.stage===1,race.map(r=>r.s).join());
 await call(`student/attempt/${id}/save`,{stage:0,responses:{0:{a:'B'}}},s1);
 let det=(await call('admin/attempts/get',{id},admin)).j; ok('finished module cannot be changed',det.result.sections[0].modules[0].questions[0].given==='A');
-for(let s=1;s<4;s++){await call(`student/attempt/${id}/submit`,{stage:s},s1); if(s===1) await call(`student/attempt/${id}/resume`,{},s1);}
+for(let s=1;s<4;s++){if(s===2){await call(`student/attempt/${id}/save`,{stage:2,leaves:[{id:'math',why:'x',ms:9,calc:true}],noCalculator:true},s1);await call(`student/attempt/${id}/save`,{stage:2},s1);const m=(await call('admin/overview',{},admin)).j.attempts.find(x=>x.id===id);ok('...nor in Math',m.leaves===4,m.leaves);ok('a missing calculator stays on record',m.noCalculator===1&&(await call('admin/attempts/get',{id},admin)).j.noCalculator.until>0);}await call(`student/attempt/${id}/submit`,{stage:s},s1); if(s===1) await call(`student/attempt/${id}/resume`,{},s1);}
 const fin=await call('student/start',{testId:T},s1); const home=await call('student/home',{},s1); ok('score hidden before release',fin.j.phase==='done'&&fin.j.result===null&&!/correct|total/.test(fin.t+home.t));
 ok('cannot restart a finished test',(await call(`student/attempt/${id}/resume`,{},s1)).j.phase==='done');
 await call('admin/attempts/release',{id,value:true},admin); ok('score visible after release',(await call('student/start',{testId:T},s1)).j.result?.total===28);

@@ -8,7 +8,6 @@ const isFullscreen = () => !!(document.fullscreenElement || document.webkitFulls
 let onLeave = null;
 let onReturn = null;
 let away = null;
-let helper = null; // the calculator window, while it is open
 
 const newId = () => crypto.randomUUID?.() ?? `${Date.now()}-${Math.random()}`;
 
@@ -27,7 +26,6 @@ export function start(handlers) {
 }
 
 export function stop() {
-  closeHelper();
   onLeave = null;
   away = null;
   navigator.keyboard?.unlock?.();
@@ -37,7 +35,7 @@ export function stop() {
 
 export const active = () => onLeave !== null;
 
-// Not the student's doing, such as after the calculator window closes, so it is not recorded.
+// Not the student's doing, such as after a refresh, so it is not recorded.
 function askForFullscreen() {
   if (!onLeave || away) return;
   away = { silent: true };
@@ -45,7 +43,7 @@ function askForFullscreen() {
 }
 
 function leave(why) {
-  if (!onLeave || helper || (away && !away.silent)) return;
+  if (!onLeave || (away && !away.silent)) return;
   away = { id: newId(), at: Date.now(), why };
   onLeave({ ...away, ms: 0 });
 }
@@ -60,40 +58,6 @@ export async function comeBack() {
   return true;
 }
 
-// ---------- the calculator window ----------
-// While it is open the student has to move between two windows, so moving is not flagged.
-// The browser cannot tell what they look at meanwhile, so the total time away is reported instead.
-
-export function allowWindow(win, report) {
-  closeHelper();
-  const entry = { id: newId(), at: Date.now(), ms: 0, why: 'Used the Desmos window', calc: true };
-  let last = Date.now();
-  let sent = -1;
-  const check = () => {
-    const now = Date.now();
-    const elsewhere = document.hidden || !document.hasFocus();
-    if (elsewhere) entry.ms += now - last;
-    last = now;
-    if (!elsewhere && sent !== entry.ms) { sent = entry.ms; report({ ...entry }); }
-    if (win?.closed) { closeHelper(); if (canFullscreen && !isFullscreen()) askForFullscreen(); }
-  };
-  helper = { win, check, timer: setInterval(check, 400), done() { report({ ...entry }); } };
-}
-
-export const helperOpen = () => helper !== null;
-export const showHelper = () => helper?.win?.focus();
-
-export function closeHelper() {
-  if (!helper) return;
-  const { win, timer, done } = helper;
-  helper = null;
-  clearInterval(timer);
-  if (win && !win.closed) win.close();
-  done();
-}
-
-window.addEventListener('pagehide', () => helper?.win?.close());
-
 for (const name of ['fullscreenchange', 'webkitfullscreenchange']) {
   document.addEventListener(name, () => { if (canFullscreen && !isFullscreen()) leave('Left full screen'); });
 }
@@ -106,6 +70,10 @@ window.addEventListener('beforeunload', (e) => { if (active()) e.preventDefault(
 const typing = (t) => t instanceof Element && !!t.closest('input, textarea, .calculator');
 for (const name of ['contextmenu', 'dragstart']) document.addEventListener(name, (e) => { if (active()) e.preventDefault(); });
 for (const name of ['copy', 'cut', 'paste']) document.addEventListener(name, (e) => { if (active() && !typing(e.target)) e.preventDefault(); });
+// Desmos shows links to its own site. During a test they would lead out of it.
+for (const name of ['click', 'auxclick']) { // auxclick is the middle button
+  document.addEventListener(name, (e) => { if (active() && e.target instanceof Element && e.target.closest('a[href]')) e.preventDefault(); }, true);
+}
 document.addEventListener('keydown', (e) => {
   if (!active()) return;
   const key = e.key.toLowerCase();

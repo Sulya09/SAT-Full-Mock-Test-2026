@@ -128,7 +128,7 @@ async function storeAttempt(env, a) {
   const { meta } = await env.DB.prepare(
     `UPDATE attempts SET stage = ?, phase = ?, phase_started = ?, state = ?, correct = ?, total = ?, leaves = ?, finished = ?, seen = ?, version = version + 1
      WHERE id = ? AND version = ?`,
-  ).bind(a.stage, a.phase, a.phase_started, JSON.stringify(a.state), a.correct ?? null, a.total ?? null, a.state.leaves.filter((l) => !l.calc).length, a.finished ?? null, Date.now(), a.id, a.version).run();
+  ).bind(a.stage, a.phase, a.phase_started, JSON.stringify(a.state), a.correct ?? null, a.total ?? null, a.state.leaves.length, a.finished ?? null, Date.now(), a.id, a.version).run();
   return meta.changes === 1;
 }
 
@@ -185,13 +185,33 @@ function record(a, body) {
     // Sent once when the student leaves and again when they return, now with the time away.
     const known = a.state.leaves.find((l) => l.id === id);
     if (known) known.ms = Math.max(known.ms, ms);
-    // Using the calculator window is not leaving, and only Math has one.
-    else addLeave(a, id, String(e.why ?? '').slice(0, 60), ms, e.calc === true && a.stage >= 2);
+    else addLeave(a, id, String(e.why ?? '').slice(0, 60), ms);
+  }
+  // Math without a calculator is not the student's fault, so the tutor sees it, even if Desmos loads later.
+  if (a.stage >= 2 && body.stage === a.stage) {
+    const failure = a.state.noCalculator;
+    if (body.noCalculator === true) a.state.noCalculator = { at: failure?.at ?? Date.now(), stage: failure?.stage ?? a.stage };
+    else if (failure && !failure.until) failure.until = Date.now();
   }
 }
 
-function addLeave(a, id, why, ms, calc = false) {
-  if (a.state.leaves.length < 300) a.state.leaves.push({ id, at: Date.now() - ms, ms, why, stage: a.stage, ...(calc ? { calc } : {}) });
+function addLeave(a, id, why, ms) {
+  if (a.state.leaves.length < 300) a.state.leaves.push({ id, at: Date.now() - ms, ms, why, stage: a.stage });
+}
+
+// ---------- the Desmos calculator ----------
+
+// Desmos publishes this key in its API documentation for development. It can stop working at any time.
+// A key saved under Settings replaces it.
+const DEMO_KEY = 'dcb31709b452b1cf9dc26972add0fda6';
+const desmosUrl = (key) => `https://www.desmos.com/api/v1.12/calculator.js?apiKey=${key || DEMO_KEY}`;
+
+async function checkDesmos(key) {
+  try {
+    const reply = await fetch(desmosUrl(key), { signal: AbortSignal.timeout(8000) });
+    await reply.body?.cancel();
+    return reply.ok ? 'working' : reply.status === 403 ? 'refused' : 'unreachable';
+  } catch { return 'unreachable'; }
 }
 
 async function studentApi(env, request, url, path, body) {
@@ -213,7 +233,7 @@ async function studentApi(env, request, url, path, body) {
       `SELECT t.id, t.title, t.require_seb AS requireSeb, t.open, a.id AS attemptId, a.phase, a.released FROM tests t
        LEFT JOIN attempts a ON a.test_id = t.id AND a.student_id = ? WHERE t.open = 1 OR a.id IS NOT NULL ORDER BY t.id DESC`,
     ).bind(student.id).all();
-    return json({ name: student.name, tests: results, seb: inSeb(request), desmosKey: await setting(env.DB, 'desmos_key') });
+    return json({ name: student.name, tests: results, seb: inSeb(request), desmosUrl: desmosUrl(await setting(env.DB, 'desmos_key')) });
   }
 
   if (path === 'student/start') {
@@ -310,7 +330,8 @@ async function adminApi(env, request, url, path, body) {
     const [students, tests, attempts] = await db.batch([
       db.prepare('SELECT id, name, code FROM students ORDER BY name'),
       db.prepare('SELECT id, title, open, require_seb AS requireSeb, (SELECT COUNT(*) FROM attempts WHERE test_id = tests.id) AS attempts FROM tests ORDER BY id DESC'),
-      db.prepare(`SELECT a.id, s.name AS student, t.title AS test, a.phase, a.stage, a.correct, a.total, a.leaves, a.released, a.seb, a.started, a.finished
+      db.prepare(`SELECT a.id, s.name AS student, t.title AS test, a.phase, a.stage, a.correct, a.total, a.leaves, a.released, a.seb, a.started, a.finished,
+                  json_extract(a.state, '$.noCalculator') IS NOT NULL AS noCalculator
                   FROM attempts a JOIN students s ON s.id = a.student_id JOIN tests t ON t.id = a.test_id ORDER BY a.started DESC`),
     ]);
     return json({ students: students.results, tests: tests.results, attempts: attempts.results, desmosKey: await setting(db, 'desmos_key') });
@@ -379,15 +400,17 @@ async function adminApi(env, request, url, path, body) {
     ).bind(Number(body.id)).first();
     if (!row) throw new HttpError(404, 'That result was not found.');
     const state = JSON.parse(row.state);
-    return json({ student: row.student, title: row.title, phase: row.phase, released: row.released, started: row.started, finished: row.finished, seb: row.seb, leaves: state.leaves, result: report(JSON.parse(row.body), state) });
+    return json({ student: row.student, title: row.title, phase: row.phase, released: row.released, started: row.started, finished: row.finished, seb: row.seb, leaves: state.leaves, noCalculator: state.noCalculator ?? null, result: report(JSON.parse(row.body), state) });
   }
   if (path === 'admin/attempts/reset') {
     await db.prepare('DELETE FROM attempts WHERE id = ?').bind(Number(body.id)).run();
     return json({ ok: true });
   }
+  if (path === 'admin/desmos') return json({ state: await checkDesmos(await setting(db, 'desmos_key')) });
   if (path === 'admin/settings') {
     const key = String(body.desmosKey ?? '').trim();
     if (key && !/^[A-Za-z0-9_-]{8,128}$/.test(key)) throw new HttpError(400, 'That does not look like a Desmos API key.');
+    if (key && (await checkDesmos(key)) === 'refused') throw new HttpError(400, 'Desmos does not accept this key. Nothing was changed.');
     await db.prepare("INSERT INTO settings (key, value) VALUES ('desmos_key', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(key).run();
     return json({ ok: true });
   }
