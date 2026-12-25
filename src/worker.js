@@ -90,7 +90,7 @@ const inSeb = (request) => /\bSEB\b/.test(request.headers.get('User-Agent') ?? '
 
 async function loadAttempt(env, studentId, id) {
   const row = await env.DB.prepare(
-    'SELECT a.*, t.title, t.body, t.require_seb FROM attempts a JOIN tests t ON t.id = a.test_id WHERE a.id = ? AND a.student_id = ?',
+    'SELECT a.*, s.name AS student, t.title, t.body, t.require_seb FROM attempts a JOIN tests t ON t.id = a.test_id JOIN students s ON s.id = a.student_id WHERE a.id = ? AND a.student_id = ?',
   ).bind(id, studentId).first();
   if (!row) throw new HttpError(404, 'That test was not found.');
   row.test = JSON.parse(row.body);
@@ -153,7 +153,7 @@ function catchUp(a) {
 function attemptView(a) {
   const base = { id: a.id, title: a.title, phase: a.phase, stage: a.stage };
   if (a.phase === 'done') {
-    return { ...base, result: a.released ? report(a.test, a.state) : null };
+    return a.released ? { ...base, student: a.student, started: a.started, result: report(a.test, a.state) } : { ...base, result: null };
   }
   if (a.phase === 'break') return { ...base, remainingMs: remaining(a) };
   return {
@@ -185,7 +185,8 @@ function record(a, body) {
     // Sent once when the student leaves and again when they return, now with the time away.
     const known = a.state.leaves.find((l) => l.id === id);
     if (known) known.ms = Math.max(known.ms, ms);
-    else addLeave(a, id, String(e.why ?? '').slice(0, 60), ms);
+    // `ago` places an exit that was sent late, after the connection came back, at the moment it happened.
+    else addLeave(a, id, String(e.why ?? '').slice(0, 60), ms, Math.min(DAY, Math.max(ms, Number(e.ago) || 0)));
   }
   // Math without a calculator is not the student's fault, so the tutor sees it, even if Desmos loads later.
   if (a.stage >= 2 && body.stage === a.stage) {
@@ -195,8 +196,8 @@ function record(a, body) {
   }
 }
 
-function addLeave(a, id, why, ms) {
-  if (a.state.leaves.length < 300) a.state.leaves.push({ id, at: Date.now() - ms, ms, why, stage: a.stage });
+function addLeave(a, id, why, ms, ago = ms) {
+  if (a.state.leaves.length < 300) a.state.leaves.push({ id, at: Date.now() - ago, ms, why, stage: a.stage });
 }
 
 // ---------- the Desmos calculator ----------
@@ -251,6 +252,9 @@ async function studentApi(env, request, url, path, body) {
     }
     return json(attemptView(await changeAttempt(env, student.id, attempt.id, (a) => {
       if (a.phase !== 'module') return;
+      // The page usually reports that it is closing. Then this is the return from that exit, not a new one.
+      const last = a.state.leaves.at(-1);
+      if (last && !last.ms && last.stage === a.stage) { last.ms = Math.max(1, Date.now() - last.at); return; }
       const ms = Date.now() - a.seen;
       addLeave(a, crypto.randomUUID(), ms > AWAY_MS ? 'Closed the test page' : 'Reloaded or reopened the test', ms);
     })));
@@ -312,6 +316,27 @@ const blankTest = (title) => {
   return { title, breakMinutes: 10, sections: [section('Reading and Writing', 'reading', 32), section('Math', 'math', 35)] };
 };
 
+// Every recorded exit, newest first. A student who left and has not come back during the module is away.
+const violations = (where) => `
+  SELECT a.id AS attempt, s.name AS student, t.title AS test, l.value ->> '$.id' AS id, l.value ->> '$.at' AS at,
+    l.value ->> '$.ms' AS ms, l.value ->> '$.why' AS why, l.value ->> '$.stage' AS stage,
+    a.phase = 'module' AND l.value ->> '$.stage' = a.stage AND l.value ->> '$.ms' = 0 AND l.key = a.leaves - 1 AND l.value ->> '$.at' > ? AS away
+  FROM attempts a JOIN students s ON s.id = a.student_id JOIN tests t ON t.id = a.test_id, json_each(a.state, '$.leaves') l
+  WHERE ${where} ORDER BY at DESC LIMIT 300`;
+const longAgo = () => Date.now() - 3 * 60 * 60_000; // longer than any module, so an abandoned test does not count as away
+
+// The part of the admin page that refreshes by itself while students are taking a test.
+async function live(db) {
+  const [attempts, exits, active] = await db.batch([
+    db.prepare(`SELECT a.id, s.name AS student, t.title AS test, a.phase, a.stage, a.correct, a.total, a.leaves, a.released, a.seb, a.started, a.finished,
+                json_extract(a.state, '$.noCalculator') IS NOT NULL AS noCalculator
+                FROM attempts a JOIN students s ON s.id = a.student_id JOIN tests t ON t.id = a.test_id ORDER BY a.started DESC`),
+    db.prepare(violations('a.leaves > 0')).bind(longAgo()),
+    db.prepare("SELECT COUNT(*) AS n FROM attempts WHERE phase != 'done' AND seen > ?").bind(Date.now() - 10 * 60_000),
+  ]);
+  return { attempts: attempts.results, violations: exits.results, active: active.results[0].n };
+}
+
 async function adminApi(env, request, url, path, body) {
   const db = env.DB;
   if (path === 'admin/login') {
@@ -327,15 +352,13 @@ async function adminApi(env, request, url, path, body) {
   if ((await sessionId(env, request, 'admin')) !== 'admin') throw new HttpError(401, 'Please sign in.');
 
   if (path === 'admin/overview') {
-    const [students, tests, attempts] = await db.batch([
+    const [students, tests] = await db.batch([
       db.prepare('SELECT id, name, code FROM students ORDER BY name'),
       db.prepare('SELECT id, title, open, require_seb AS requireSeb, (SELECT COUNT(*) FROM attempts WHERE test_id = tests.id) AS attempts FROM tests ORDER BY id DESC'),
-      db.prepare(`SELECT a.id, s.name AS student, t.title AS test, a.phase, a.stage, a.correct, a.total, a.leaves, a.released, a.seb, a.started, a.finished,
-                  json_extract(a.state, '$.noCalculator') IS NOT NULL AS noCalculator
-                  FROM attempts a JOIN students s ON s.id = a.student_id JOIN tests t ON t.id = a.test_id ORDER BY a.started DESC`),
     ]);
-    return json({ students: students.results, tests: tests.results, attempts: attempts.results, desmosKey: await setting(db, 'desmos_key') });
+    return json({ students: students.results, tests: tests.results, ...(await live(db)), desmosKey: await setting(db, 'desmos_key') });
   }
+  if (path === 'admin/live') return json(await live(db));
 
   if (path === 'admin/students/add') {
     const names = (Array.isArray(body.names) ? body.names : []).map((n) => String(n).trim().slice(0, 80)).filter(Boolean).slice(0, 100);
@@ -400,7 +423,8 @@ async function adminApi(env, request, url, path, body) {
     ).bind(Number(body.id)).first();
     if (!row) throw new HttpError(404, 'That result was not found.');
     const state = JSON.parse(row.state);
-    return json({ student: row.student, title: row.title, phase: row.phase, released: row.released, started: row.started, finished: row.finished, seb: row.seb, leaves: state.leaves, noCalculator: state.noCalculator ?? null, result: report(JSON.parse(row.body), state) });
+    const { results: leaves } = await db.prepare(violations('a.id = ?')).bind(longAgo(), Number(body.id)).all();
+    return json({ student: row.student, title: row.title, phase: row.phase, released: row.released, started: row.started, finished: row.finished, seb: row.seb, leaves, noCalculator: state.noCalculator ?? null, result: report(JSON.parse(row.body), state) });
   }
   if (path === 'admin/attempts/reset') {
     await db.prepare('DELETE FROM attempts WHERE id = ?').bind(Number(body.id)).run();

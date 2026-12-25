@@ -33,6 +33,8 @@ table.list { border-collapse: collapse; width: 100%; margin: 12px 0; }
 .list th { font-size: 14px; color: var(--quiet); }
 .list code { font-size: 18px; letter-spacing: .08em; }
 .flagged td { background: #fdf0ef; }
+.live-alert { position: fixed; z-index: 20; left: 50%; bottom: 20px; transform: translateX(-50%); width: min(760px, calc(100vw - 32px)); display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 14px 18px; border-radius: 12px; background: var(--bad); color: #fff; box-shadow: 0 8px 30px #0004; }
+.live-alert div { flex: 1 1 300px; overflow-wrap: anywhere; } .live-alert button { border-color: #fff; background: none; color: #fff; }
 .flag-pill { color: var(--bad); font-weight: 700; white-space: nowrap; }
 .right { color: var(--good); font-weight: 600; } .wrong { color: var(--bad); }
 .admin-top { display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; border-bottom: 1px solid var(--line); margin-bottom: 24px; padding-bottom: 8px; }
@@ -47,11 +49,17 @@ nav [aria-current], .tabs [aria-current] { background: var(--bar); }
 dialog { border: 0; border-radius: 12px; padding: 24px; width: min(720px, 94vw); max-height: 92vh; overflow: auto; } dialog::backdrop { background: #0008; }
 dialog h2 { margin-top: 0; }
 
-.scores { display: flex; flex-wrap: wrap; gap: 12px 48px; margin: 20px 0 8px; }
-.score strong { display: block; font-size: 44px; line-height: 1.1; } .score > div:first-child { font-weight: 600; }
-.skills { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 8px 48px; }
-.domain { padding: 12px 0; border-top: 1px solid var(--line); } .domain-name { font-weight: 600; } .domain-count { font-size: 14px; }
-.bar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; margin: 8px 0 4px; } .bar i { height: 12px; background: #dedee6; } .bar i.on { background: var(--accent); }
+.report-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 48px; margin: 16px 0 28px; } .report-head h1 { font-size: 34px; margin: 8px 0 0; }
+.report-card { margin-top: 24px; display: grid; grid-template-columns: 250px 1fr; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; line-height: 1.4; }
+.report-card h2 { grid-column: 1 / -1; margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.report-scores, .report-skills { padding: 16px 18px; } .report-scores { border-right: 1px solid var(--line); font-size: 13px; }
+.report-scores h3 { font-size: 14px; text-transform: uppercase; margin: 0 0 4px; } .report-skills h3 { font-size: 18px; margin: 0 0 4px; }
+.report-card h4 { font-size: 16px; margin: 8px 0 4px; } .report-card p { margin: 12px 0 0; } .report-skills > p { margin: 0 0 12px; }
+.score { padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px dashed var(--line); } .score strong { font-size: 28px; line-height: 1.2; margin-right: 10px; } .report-scores > .score strong { font-size: 40px; }
+.skills { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 32px; }
+.domain { padding: 6px 0; }
+.bar { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin: 5px 0 3px; } .bar i { height: 13px; border: 1px solid var(--ink); } .bar i.on { background: var(--ink); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+@media (max-width: 700px) { .report-card { grid-template-columns: 1fr; } .report-scores { border-right: 0; border-bottom: 1px solid var(--line); } }
 details { margin: 8px 0; } summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 
 /* exam */

@@ -80,7 +80,13 @@ function route(attempt) {
 
 function finished(a) {
   lock.stop();
-  if (a.result) return show(el('div', { class: 'page' }, el('button', { class: 'link', onclick: home }, 'Back'), el('h1', {}, a.title), scoreReport(a.result)));
+  if (a.result) {
+    const line = (label, value) => el('div', {}, `${label}: `, el('strong', {}, value));
+    return show(el('div', { class: 'page' }, el('button', { class: 'link', onclick: home }, 'Back'),
+      el('header', { class: 'report-head' }, el('div', {}, brand(), el('h1', {}, 'Your Scores')),
+        el('div', {}, line('Name', a.student), line('Test', a.title), line('Tested on', new Date(a.started).toLocaleDateString([], { dateStyle: 'medium' })))),
+      scoreReport(a.result)));
+  }
   show(card(el('h1', {}, 'You have finished the test'), el('p', {}, 'Your answers are in. Your score appears here after your tutor releases it.'),
     lock.inSeb ? el('a', { class: 'button primary', href: '/quit' }, 'Close Safe Exam Browser') : el('button', { class: 'primary', onclick: home }, 'Done')));
 }
@@ -112,7 +118,8 @@ function exam(a) {
   // Answers that had not reached the server yet are newer than the server's copy.
   const responses = saved.unsent ? saved.responses : a.responses;
   const marks = saved.marks ?? {}; // highlights and notes, per question
-  let leaves = saved.leaves ?? [];
+  // An exit that is still open here ended when the page was opened again, and the server has recorded that.
+  let leaves = (saved.leaves ?? []).filter((l) => l.ms);
   let calcFailed = false;
   let current = Math.min(saved.current ?? 0, count - 1);
   let eliminating = false;
@@ -125,6 +132,7 @@ function exam(a) {
 
   const keep = () => store.set(key, { responses, marks, leaves, current, unsent });
   const answer = (i) => (responses[i] ??= {});
+  const exits = (list) => list.map((l) => ({ ...l, ago: Date.now() - l.at }));
 
   // ----- saving -----
   let timer = null;
@@ -138,7 +146,7 @@ function exam(a) {
       const sent = leaves.slice();
       const snapshot = JSON.stringify(responses);
       try {
-        const reply = await api(`student/attempt/${a.id}/save`, { stage: a.stage, responses: JSON.parse(snapshot), leaves: sent, noCalculator: calcFailed });
+        const reply = await api(`student/attempt/${a.id}/save`, { stage: a.stage, responses: JSON.parse(snapshot), leaves: exits(sent), noCalculator: calcFailed });
         if (ended) return;
         leaves = leaves.filter((l) => !sent.includes(l));
         notice.hidden = true;
@@ -170,7 +178,7 @@ function exam(a) {
     app.replaceChildren(card(el('h1', {}, 'This module is over'), el('p', {}, 'Sending your answers. Do not close or refresh this page.'), notice), away);
     for (;;) {
       try {
-        const reply = await api(`student/attempt/${a.id}/submit`, { stage: a.stage, responses, leaves, noCalculator: calcFailed });
+        const reply = await api(`student/attempt/${a.id}/submit`, { stage: a.stage, responses, leaves: exits(leaves), noCalculator: calcFailed });
         leaves = [];
         store.drop(key);
         return route(reply);
@@ -421,7 +429,12 @@ function exam(a) {
   lock.start({
     leave(entry) {
       // Report it now: a student who never comes back is still recorded.
-      if (entry) { leaves.push(entry); changed(0); }
+      if (entry) {
+        leaves.push(entry);
+        changed(0);
+        // A page that is closing or put to sleep gets no further than this one request.
+        api(`student/attempt/${a.id}/save`, { stage: a.stage, leaves: exits(leaves), noCalculator: calcFailed }, { keepalive: true }).catch(() => {});
+      }
       app.querySelector('dialog')?.remove();
       away.replaceChildren(el('div', { class: 'card' }, el('h1', {}, entry ? 'You left the test' : 'Go back to full screen'),
         el('p', {}, entry ? `${entry.why}. Your tutor will see this. The clock is still running.` : 'The clock is still running.'),

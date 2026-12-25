@@ -22,7 +22,11 @@ export async function enter() {
 export function start(handlers) {
   onLeave = handlers.leave;
   onReturn = handlers.back;
-  if (canFullscreen && !isFullscreen()) askForFullscreen();
+  // A module can run out while the student is away. They are still away in the next one, and that counts there too.
+  const before = away;
+  away = null;
+  if (before && !before.silent) leave(before.why);
+  else if (canFullscreen && !isFullscreen()) askForFullscreen();
 }
 
 export function stop() {
@@ -66,6 +70,7 @@ window.addEventListener('blur', () => setTimeout(() => {
   if (!document.hasFocus() && document.activeElement?.tagName !== 'IFRAME') leave('Clicked outside the test');
 }, 150));
 window.addEventListener('beforeunload', (e) => { if (active()) e.preventDefault(); });
+window.addEventListener('pagehide', () => leave('Closed or reloaded the test page'));
 
 const typing = (t) => t instanceof Element && !!t.closest('input, textarea, .calculator');
 for (const name of ['contextmenu', 'dragstart']) document.addEventListener(name, (e) => { if (active()) e.preventDefault(); });

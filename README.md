@@ -7,7 +7,7 @@ Independent practice site. Not affiliated with or endorsed by College Board. SAT
 ## What is where
 
 - `/` is for students, who sign in with a code. `/admin` is for the tutor.
-- `src/exam.js` holds the exam rules: checking a test, grading, choosing Module 2, the score report.
+- `src/exam.js` holds the exam rules: checking a test, grading, choosing Module 2, the score report. Scores out of 1600, score ranges and performance bands are estimates and are labeled that way.
 - `src/worker.js` is the server: sign-in, timing, saving answers, the admin API. Answers never leave the server before scores are released.
 - `public/` holds the pages. `public/lockdown.js` keeps students in the test and records when they leave.
 
@@ -21,6 +21,8 @@ Cloudflare publishes this repository's `main` branch by itself (Workers & Pages,
 To run your own copy on another Cloudflare account, create a D1 database, put its id in `wrangler.jsonc`, run `npx wrangler deploy`, and set the two secrets.
 
 ## Lockdown
+
+The Violations tab in `/admin` lists every exit of every student: who, what happened, when, for how long and in which module. It updates by itself during a test, and an alert shows new exits on the other tabs.
 
 A website can fill the screen, block shortcuts and record every exit. It cannot stop someone from switching apps. For that, use [Safe Exam Browser](https://safeexambrowser.org) (Windows, Mac, iPad): download the exam file under Settings in `/admin`, send it to students, and turn on "Required" next to the test. The site recognizes Safe Exam Browser by its name in the browser's user agent, which a determined student could fake.
 

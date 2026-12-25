@@ -13,10 +13,10 @@ export function el(tag, props = {}, ...children) {
   return node;
 }
 
-export async function api(path, body = {}) {
+export async function api(path, body = {}, options = {}) {
   let response;
   try {
-    response = await fetch(`/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    response = await fetch(`/api/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), ...options });
   } catch {
     throw Object.assign(new Error('No connection. Check your internet and try again.'), { offline: true });
   }
@@ -71,23 +71,23 @@ export function figure(q) {
   return parts;
 }
 
-// The score report, laid out by content domain. Used by the tutor, and by students once released.
+// The score report, laid out like College Board's. Used by the tutor, and by students once released.
 export function scoreReport(result) {
+  const full = result.estimate !== null;
   return el('div', { class: 'report' },
-    el('div', { class: 'scores' },
-      score('Total', result, '400 to 1600'), result.sections.map((s) => score(s.name, s, '200 to 800'))),
-    result.estimate === null
-      ? el('p', { class: 'quiet' }, 'Scores out of 1600 appear for full-length tests (at least 40 questions in each section).')
-      : el('p', { class: 'quiet' }, 'Scaled scores are estimates. College Board does not publish how it converts right answers into scores.'),
-    el('h2', {}, 'Knowledge and skills'),
-    el('div', { class: 'skills' }, result.sections.map((s) => el('section', {},
-      el('h3', {}, s.name),
-      s.domains.map((d) => el('div', { class: 'domain' },
-        el('div', { class: 'domain-name' }, d.name),
-        el('div', { class: 'quiet' }, `${d.percent}% of section, ${d.total} ${d.total === 1 ? 'question' : 'questions'}`),
-        el('div', { class: 'bar', role: 'img', 'aria-label': `${d.correct} of ${d.total} correct` },
-          Array.from({ length: result.segments }, (_, i) => el('i', { class: i < d.bar ? 'on' : '' }))),
-        el('div', { class: 'domain-count' }, `${d.correct} of ${d.total} correct`)))))),
+    el('section', { class: 'report-card' },
+      el('h2', {}, full ? 'SAT Scores (estimated)' : 'Scores'),
+      el('div', { class: 'report-scores' },
+        el('h3', {}, 'Total score'), score(result, '400–1600'),
+        el('h3', {}, 'Section scores'), result.sections.map((s) => el('div', { class: 'report-section' }, el('h4', {}, s.name), score(s, '200–800'))),
+        full
+          ? [el('p', {}, el('strong', {}, 'Estimated'), ': College Board does not publish how it turns right answers into scores, so the real score can differ.'),
+            el('p', {}, el('strong', {}, 'Score range'), ': where the score would usually land on another test of the same length.')]
+          : el('p', {}, 'Scores out of 1600 appear for full-length tests, with at least 40 questions in each section.')),
+      el('div', { class: 'report-skills' },
+        el('h3', {}, 'Knowledge and Skills'),
+        el('p', {}, 'Performance across the 8 content domains measured on the SAT.'),
+        el('div', { class: 'skills' }, result.sections.map((s) => el('section', {}, el('h4', {}, s.name), s.domains.map((d) => domain(d, result.segments))))))),
     el('h2', {}, 'Questions'),
     result.sections.map((s) => s.modules.map((m) => el('details', {},
       el('summary', {}, `${s.name}, Module ${m.module}: ${m.correct} of ${m.total} correct`),
@@ -98,8 +98,20 @@ export function scoreReport(result) {
           el('td', { class: q.right ? 'right' : 'wrong' }, q.right ? 'Correct' : 'Incorrect'), el('td', {}, q.domain))))))))));
 }
 
-function score(name, part, range) {
-  return el('div', { class: 'score' }, el('div', {}, name),
-    el('strong', {}, part.estimate === null ? `${part.correct}/${part.total}` : String(part.estimate)),
-    el('div', { class: 'quiet' }, part.estimate === null ? 'correct answers' : `${range}, ${part.correct} of ${part.total} correct`));
+const span = ([low, high]) => `${low}–${high}`;
+
+function score(part, scale) {
+  const right = `${part.correct} of ${part.total} correct`;
+  if (part.estimate === null) return el('div', { class: 'score' }, el('strong', {}, `${part.correct}/${part.total}`), el('div', {}, 'Correct answers'));
+  return el('div', { class: 'score' }, el('strong', {}, String(part.estimate)), el('span', {}, scale),
+    el('div', {}, `Score range: ${span(part.range)}`), el('div', {}, right));
+}
+
+function domain(d, segments) {
+  const right = `${d.correct} of ${d.total} correct`;
+  const text = d.band ? `Performance: ${span(d.band)}` : right;
+  return el('div', { class: 'domain' }, el('strong', {}, d.name),
+    el('div', {}, `(${d.percent}% of test section, ${d.total} ${d.total === 1 ? 'question' : 'questions'})`),
+    el('div', { class: 'bar', role: 'img', 'aria-label': `${d.bar} of ${segments}` }, Array.from({ length: segments }, (_, i) => el('i', { class: i < d.bar ? 'on' : '' }))),
+    el('div', {}, d.band ? `${text} (${right})` : text));
 }

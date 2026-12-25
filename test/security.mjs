@@ -7,7 +7,7 @@ await call('admin/students/add',{names:['<img src=x onerror=alert(1)>',"Bob'); D
 let o=(await call('admin/overview',{},admin)).j; const T=o.tests[0].id;
 await call('admin/tests/update',{id:T,field:'open',value:true},admin);
 const [s1,s2]=await Promise.all(o.students.map(async s=>(await call('student/login',{code:s.code})).c));
-const adminPaths=['overview','students/add','students/remove','tests/add','tests/save','tests/copy','tests/update','tests/remove','tests/get','attempts/get','attempts/release','attempts/reset','settings','desmos'];
+const adminPaths=['overview','live','students/add','students/remove','tests/add','tests/save','tests/copy','tests/update','tests/remove','tests/get','attempts/get','attempts/release','attempts/reset','settings','desmos'];
 for(const [n,c] of [['no cookie',''],['student cookie',s1],['student cookie renamed',s1.replace(/^student=/,'admin=')],['role edited',s1.replace(/student/g,'admin')],['garbage','admin=admin.admin.99999999999999.00']]) { const r=await Promise.all(adminPaths.map(p=>call('admin/'+p,{id:1},c))); ok(`admin API refused: ${n}`,r.every(x=>x.s===401),r.map(x=>x.s).join()); }
 const a1=(await call('student/start',{testId:T},s1)); const id=a1.j.id;
 ok('no answers or domains sent to student',!/"(answer|domain|correct)"/.test(a1.t));

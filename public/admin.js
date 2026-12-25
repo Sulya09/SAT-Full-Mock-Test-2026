@@ -13,8 +13,17 @@ let desmosChecked = 0;
 const desmosWarning = el('p', { class: 'error', role: 'alert', hidden: true });
 const desmosState = el('p', { role: 'status' });
 
-const show = (...nodes) => app.replaceChildren(...nodes);
+let view = null; // the tab on screen, or null for any other page
+let watching = 0;
+const liveState = el('p', { class: 'quiet', role: 'status' });
+const liveAlert = el('div', { class: 'live-alert', role: 'alert', hidden: true });
+const violationCount = el('span');
+document.body.append(liveAlert);
+
+const show = (...nodes) => { view = null; app.replaceChildren(...nodes); };
 const date = (t) => (t ? new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '');
+const exact = (t) => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit' });
+const moduleName = (n) => (n < 2 ? 'Reading and Writing' : 'Math') + `, Module ${(n % 2) + 1}`;
 const seconds = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`; };
 const table = (head, rows) => el('div', { class: 'scroll' }, el('table', { class: 'list' },
   el('thead', {}, el('tr', {}, head.map((h) => el('th', { scope: 'col' }, h)))), el('tbody', {}, rows)));
@@ -52,6 +61,9 @@ const act = (path, body) => async () => { try { await api(path, body()); await r
 // ---------- sign in ----------
 
 function signIn() {
+  data = null;
+  clearTimeout(watching);
+  liveAlert.hidden = true;
   const error = el('p', { class: 'error', role: 'alert' });
   const user = el('input', { id: 'user', type: 'text', autocomplete: 'username', autocapitalize: 'none', required: true });
   const password = el('input', { id: 'password', type: 'password', autocomplete: 'current-password', required: true });
@@ -64,6 +76,9 @@ function signIn() {
 async function refresh() {
   try { data = await api('admin/overview'); } catch (err) { if (err.status === 401) return signIn(); throw err; }
   draw();
+  announce();
+  clearTimeout(watching);
+  watching = setTimeout(watch, 5000);
   if (Date.now() - desmosChecked > 5 * 60_000) checkDesmos();
 }
 
@@ -82,22 +97,89 @@ async function checkDesmos() {
   desmosWarning.hidden = state === 'working';
 }
 
+// ---------- live updates ----------
+
+// Asks for new results and violations by itself: every 5 seconds during a test, otherwise every 30.
+async function watch() {
+  clearTimeout(watching);
+  if (!data || document.hidden) return;
+  const before = data;
+  try {
+    const { active, ...fresh } = await api('admin/live');
+    if (!data) return; // signed out meanwhile
+    if (data === before) { // otherwise the page was refreshed meanwhile, and that is newer
+      const changed = Object.keys(fresh).some((k) => JSON.stringify(fresh[k]) !== JSON.stringify(data[k]));
+      Object.assign(data, fresh, { active });
+      if (changed && view in LIVE) app.querySelector('section').replaceWith(LIVE[view]());
+      announce();
+    }
+  } catch (err) {
+    if (!data) return;
+    // Elsewhere there may be unsaved typing, so the sign-in page waits for the next click.
+    if (err.status === 401) { if (view in LIVE) signIn(); return; }
+    liveState.className = 'error';
+    liveState.textContent = `This list is not updating. ${err.message}`;
+  }
+  clearTimeout(watching);
+  watching = setTimeout(watch, data.active ? 5000 : 30_000);
+}
+document.addEventListener('visibilitychange', watch);
+
+const seenKey = 'seen-violations';
+const keyOf = (v) => `${v.attempt}:${v.id}`;
+const seen = () => { try { return new Set(JSON.parse(localStorage.getItem(seenKey))); } catch { return new Set(); } };
+const markSeen = () => { try { localStorage.setItem(seenKey, JSON.stringify(data.violations.map(keyOf))); } catch { /* storage is off, so the alert comes back */ } };
+
+function announce() {
+  const total = data.attempts.reduce((n, a) => n + a.leaves, 0);
+  violationCount.textContent = total ? ` (${total})` : '';
+  liveState.className = 'quiet';
+  liveState.textContent = `This list updates by itself. Last checked ${new Date().toLocaleTimeString([], { timeStyle: 'medium' })}.`;
+  if (view === 'violations') markSeen();
+  const known = seen();
+  const fresh = data.violations.filter((v) => !known.has(keyOf(v)));
+  liveAlert.hidden = !fresh.length;
+  if (!fresh.length) return liveAlert.replaceChildren();
+  const [v] = fresh;
+  const title = `${v.student}: ${v.why}`;
+  const text = `${moduleName(v.stage)}, ${exact(v.at)}.${fresh.length > 1 ? ` And ${fresh.length - 1} more.` : ''}`;
+  if (liveAlert.firstChild?.innerText === `${title}\n${text}`) return; // read aloud once, not at every check
+  liveAlert.replaceChildren(el('div', {}, el('strong', {}, title), el('div', {}, text)),
+    el('button', { class: 'small', onclick: () => { tab = 'violations'; refresh().catch(fail); } }, 'See all'),
+    el('button', { class: 'small', onclick: () => { markSeen(); announce(); } }, 'Dismiss'));
+}
+
+const awayFor = (v) => (v.ms ? seconds(v.ms) : v.away ? el('span', { class: 'flag-pill' }, 'Away now') : 'Did not come back');
+
+function violations() {
+  const list = data.violations;
+  const total = data.attempts.reduce((n, a) => n + a.leaves, 0);
+  return el('section', {}, el('h1', {}, 'Violations'),
+    el('p', {}, total ? `${total} ${total === 1 ? 'violation' : 'violations'} so far.${total > list.length ? ` The newest ${list.length} are listed here. Open a student to see all of theirs.` : ''}` : 'No one has broken the rules.'),
+    liveState,
+    list.length ? table(['Student', 'What happened', 'When', 'Away for', 'During', 'Test', ''], list.map((v) => el('tr', { class: v.away ? 'flagged' : '' },
+      el('td', {}, el('strong', {}, v.student)), el('td', {}, v.why), el('td', {}, exact(v.at)), el('td', {}, awayFor(v)), el('td', {}, moduleName(v.stage)), el('td', {}, v.test),
+      el('td', {}, el('button', { class: 'small', onclick: () => detail(v.attempt).catch(fail) }, 'Open'))))) : null);
+}
+
 function draw() {
-  const tabs = { results: 'Results', students: 'Students', tests: 'Tests and questions', settings: 'Settings' };
+  const tabs = { results: 'Results', violations: ['Violations', violationCount], students: 'Students', tests: 'Tests and questions', settings: 'Settings' };
   show(el('div', { class: 'page' },
     el('div', { class: 'admin-top' }, brand(), el('nav', {}, Object.entries(tabs).map(([id, name]) =>
       el('button', { 'aria-current': id === tab ? 'page' : null, onclick: () => { tab = id; refresh().catch(fail); } }, name))),
     el('button', { class: 'link', onclick: async () => { await api('admin/logout').catch(() => {}); signIn(); } }, 'Sign out')),
-    desmosWarning, { results, students, tests, settings }[tab]()));
+    desmosWarning, { results, violations, students, tests, settings }[tab]()));
+  view = tab;
 }
+const LIVE = { results, violations };
 
 // ---------- results ----------
 
 function results() {
   const flagged = data.attempts.filter((a) => a.leaves).length;
   return el('section', {}, el('h1', {}, 'Results'),
-    el('p', {}, data.attempts.length ? `${data.attempts.length} ${data.attempts.length === 1 ? 'attempt' : 'attempts'}, ${flagged} flagged for leaving the test.` : 'No one has started a test yet. Add students, then open a test.'),
-    data.attempts.length ? [table(['Student', 'Test', 'Status', 'Correct', 'Left the test', 'Lockdown', 'Score visible to student', ''], data.attempts.map((a) => el('tr', { class: a.leaves ? 'flagged' : '' },
+    el('p', {}, data.attempts.length ? `${data.attempts.length} ${data.attempts.length === 1 ? 'attempt' : 'attempts'}, ${flagged} with violations.` : 'No one has started a test yet. Add students, then open a test.'),
+    data.attempts.length ? [table(['Student', 'Test', 'Status', 'Correct', 'Violations', 'Lockdown', 'Score visible to student', ''], data.attempts.map((a) => el('tr', { class: a.leaves ? 'flagged' : '' },
       el('td', {}, a.student), el('td', {}, a.test),
       el('td', {}, a.phase === 'done' ? `Finished ${date(a.finished)}` : a.phase === 'break' ? 'On break' : `Section ${a.stage < 2 ? 1 : 2}, Module ${(a.stage % 2) + 1}`,
         a.noCalculator ? el('div', { class: 'error' }, 'Calculator did not load') : null),
@@ -123,16 +205,15 @@ function exportCsv() {
 
 async function detail(id) {
   const a = await api('admin/attempts/get', { id });
-  const stage = (n) => (n < 2 ? 'Reading and Writing' : 'Math') + `, Module ${(n % 2) + 1}`;
-  show(el('div', { class: 'page' }, el('button', { class: 'link', onclick: () => refresh().catch(fail) }, 'Back to results'),
+  show(el('div', { class: 'page' }, el('button', { class: 'link', onclick: () => refresh().catch(fail) }, 'Back'),
     el('h1', {}, a.student), el('p', {}, `${a.title}. Started ${date(a.started)}${a.finished ? `, finished ${date(a.finished)}` : ', still in progress'}.`),
     el('div', { class: 'row' },
       a.phase === 'done' ? toggle(a.released, 'Score released to student', 'Score hidden from student', async (value) => { try { await api('admin/attempts/release', { id, value }); await detail(id); } catch (err) { fail(err); } }) : null,
       el('button', { class: 'danger', onclick: () => confirmThen('Delete this attempt?', `${a.student} will be able to take this test again. The answers and score are deleted for good.`, 'Delete attempt', () => api('admin/attempts/reset', { id })) }, 'Delete and allow a retake')),
-    el('h2', {}, 'Leaving the test'),
-    a.leaves.length ? table(['When', 'Away for', 'What happened', 'During'], a.leaves.map((l) => el('tr', {}, el('td', {}, date(l.at)), el('td', {}, seconds(l.ms)), el('td', {}, l.why), el('td', {}, stage(l.stage)))))
+    el('h2', {}, 'Violations'),
+    a.leaves.length ? table(['What happened', 'When', 'Away for', 'During'], a.leaves.map((l) => el('tr', {}, el('td', {}, l.why), el('td', {}, exact(l.at)), el('td', {}, awayFor(l)), el('td', {}, moduleName(l.stage)))))
       : el('p', {}, 'Never left the test screen.'),
-    a.noCalculator ? [el('h2', {}, 'Calculator'), el('p', {}, `Desmos did not load for this student in ${stage(a.noCalculator.stage)}, at ${date(a.noCalculator.at)}. ${a.noCalculator.until ? `It loaded ${seconds(a.noCalculator.until - a.noCalculator.at)} later.` : 'It had still not loaded when the site last heard from this student.'}`)] : null,
+    a.noCalculator ? [el('h2', {}, 'Calculator'), el('p', {}, `Desmos did not load for this student in ${moduleName(a.noCalculator.stage)}, at ${date(a.noCalculator.at)}. ${a.noCalculator.until ? `It loaded ${seconds(a.noCalculator.until - a.noCalculator.at)} later.` : 'It had still not loaded when the site last heard from this student.'}`)] : null,
     a.result.total ? scoreReport(a.result) : el('p', {}, 'No finished module yet.')));
 }
 

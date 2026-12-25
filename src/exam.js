@@ -13,6 +13,11 @@ export const DOMAINS = {
   math: ['Algebra', 'Advanced Math', 'Problem-Solving and Data Analysis', 'Geometry and Trigonometry'],
 };
 const BAR_SEGMENTS = 7;
+// Where each of College Board's seven performance bands starts (Skills Insight for the digital SAT, table 3).
+const BANDS = {
+  reading: [200, 370, 420, 490, 550, 610, 680],
+  math: [200, 370, 420, 470, 550, 610, 680],
+};
 
 const LETTERS = ['A', 'B', 'C', 'D'];
 
@@ -108,10 +113,22 @@ export function forStudent(test, stage, routes) {
 // College Board does not publish how it turns right answers into a 200-800 score,
 // so this is a straight-line estimate. The easier second module caps it at 600.
 // It is left out for short sections, where a few questions would swing it too far.
-function estimate(correct, total, version) {
-  if (total < 40) return null;
-  const top = version === 'easier' ? 400 : 600;
-  return 200 + Math.round((top * correct) / total / 10) * 10;
+const FULL_LENGTH = 40;
+const points = (version) => (version === 'easier' ? 400 : 600);
+const tens = (n) => Math.round(n / 10) * 10;
+const estimate = (correct, total, version) => 200 + tens((points(version) * correct) / total);
+
+// One standard error: how far the score would usually move on another test of the same length.
+function spread(correct, total, version) {
+  const p = (correct + 1) / (total + 2); // never exactly 0 or 1, so a perfect score has a range too
+  return points(version) * Math.sqrt((p * (1 - p)) / total);
+}
+const range = (score, by, low, high) => [Math.max(low, tens(score - by)), Math.min(high, tens(score + by))];
+
+function band(kind, score) {
+  const starts = BANDS[kind];
+  const i = starts.findLastIndex((start) => score >= start);
+  return { bar: i + 1, band: [starts[i], i + 1 < starts.length ? starts[i + 1] - 10 : 800] };
 }
 
 export function report(test, state) {
@@ -136,21 +153,27 @@ export function report(test, state) {
       });
     });
     const sum = (key) => modules.reduce((n, m) => n + m[key], 0);
+    const correct = sum('correct');
     const total = sum('total');
+    const version = modules.length === 2 && total >= FULL_LENGTH ? modules[1].version : null;
     for (const d of domains) {
       d.percent = total ? Math.round((100 * d.total) / total) : 0;
-      d.bar = d.total ? Math.round((BAR_SEGMENTS * d.correct) / d.total) : 0;
+      // A full-length section places each domain in a band the same way the section score is estimated.
+      if (version && d.total) Object.assign(d, band(section.kind, estimate(d.correct, d.total, version)));
+      else Object.assign(d, { bar: d.total ? Math.round((BAR_SEGMENTS * d.correct) / d.total) : 0, band: null });
     }
-    return {
-      name: section.name, modules, domains, correct: sum('correct'), total,
-      estimate: modules.length === 2 ? estimate(sum('correct'), total, modules[1].version) : null,
-    };
+    if (!version) return { name: section.name, modules, domains, correct, total, estimate: null };
+    const score = estimate(correct, total, version);
+    const by = spread(correct, total, version);
+    return { name: section.name, modules, domains, correct, total, estimate: score, spread: by, range: range(score, by, 200, 200 + points(version)) };
   });
   const both = sections.every((s) => s.estimate !== null);
+  const score = both ? sections[0].estimate + sections[1].estimate : null;
   return {
     sections, segments: BAR_SEGMENTS,
     correct: sections.reduce((n, s) => n + s.correct, 0),
     total: sections.reduce((n, s) => n + s.total, 0),
-    estimate: both ? sections[0].estimate + sections[1].estimate : null,
+    estimate: score,
+    range: both ? range(score, Math.hypot(sections[0].spread, sections[1].spread), 400, 1600) : null,
   };
 }

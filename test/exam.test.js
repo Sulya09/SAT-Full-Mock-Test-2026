@@ -33,6 +33,7 @@ test('the report covers the eight domains and hides estimates for short tests', 
   assert.equal(r.correct, 1);
   assert.equal(r.total, 28);
   assert.equal(r.estimate, null);
+  assert.ok(r.sections.every((s) => s.domains.every((d) => d.band === null)));
 });
 
 test('a full-length test gets an estimate from 400 to 1600', () => {
@@ -40,6 +41,12 @@ test('a full-length test gets an estimate from 400 to 1600', () => {
   for (const s of long.sections) for (const m of Object.values(s.modules)) m.questions = Array.from({ length: 22 }, () => m.questions[0]);
   const answers = (s, key) => Object.fromEntries(long.sections[s].modules[key].questions.map((q, i) => [i, { a: [q.answer].flat()[0] }]));
   const modules = { 0: { responses: answers(0, 'first') }, 1: { responses: answers(0, 'harder') }, 2: { responses: answers(1, 'first') }, 3: { responses: answers(1, 'harder') } };
-  assert.equal(report(long, { routes: { 0: 'harder', 1: 'harder' }, modules }).estimate, 1600);
-  assert.equal(report(long, { routes: {}, modules: { 0: {}, 1: {}, 2: {}, 3: {} } }).estimate, 400);
+  const best = report(long, { routes: { 0: 'harder', 1: 'harder' }, modules });
+  assert.equal(best.estimate, 1600);
+  assert.equal(best.range[1], 1600);
+  assert.deepEqual(best.sections[0].domains.filter((d) => d.total).map((d) => [d.bar, d.band]), [[7, [680, 800]]]);
+  const worst = report(long, { routes: {}, modules: { 0: {}, 1: {}, 2: {}, 3: {} } });
+  assert.equal(worst.estimate, 400);
+  assert.equal(worst.range[0], 400);
+  assert.deepEqual(worst.sections[1].domains.filter((d) => d.total).map((d) => [d.bar, d.band]), [[1, [200, 360]]]);
 });
