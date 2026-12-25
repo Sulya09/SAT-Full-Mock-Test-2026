@@ -1,6 +1,8 @@
 // Attacks a local copy (npm run dev, fresh database, ADMIN_PASSWORD=correct-horse-battery). Run: node test/security.mjs
 const B='http://localhost:8787/api/'; let bad=0;
-const call=async(path,body={},cookie='',h={})=>{const r=await fetch(B+path,{method:'POST',headers:{'content-type':'application/json',...(cookie?{cookie}:{}),...h},body:typeof body==='string'?body:JSON.stringify(body)});const t=await r.text();let j;try{j=JSON.parse(t)}catch{};return{s:r.status,t,j,c:(r.headers.get('set-cookie')||'').split(';')[0],full:r.headers.get('set-cookie')}};
+// The page that opened the test last holds a seat. These calls play that page unless they name a seat.
+const seats={};
+const call=async(path,body={},cookie='',h={})=>{if(path.startsWith('student/attempt/')&&body?.constructor===Object&&!('seat' in body))body={seat:seats[cookie],...body};const r=await fetch(B+path,{method:'POST',headers:{'content-type':'application/json',...(cookie?{cookie}:{}),...h},body:typeof body==='string'?body:JSON.stringify(body)});const t=await r.text();let j;try{j=JSON.parse(t)}catch{};if(j?.seat)seats[cookie]=j.seat;return{s:r.status,t,j,c:(r.headers.get('set-cookie')||'').split(';')[0],full:r.headers.get('set-cookie')}};
 const ok=(name,pass,extra='')=>{if(!pass)bad++;console.log(pass?'PASS':'FAIL',name,extra)};
 const admin=(await call('admin/login',{user:'admin',password:'correct-horse-battery'})).c;
 await call('admin/students/add',{names:['<img src=x onerror=alert(1)>',"Bob'); DROP TABLE students;--"]},admin);
@@ -40,4 +42,25 @@ ok('Safe Exam Browser rule enforced',(await call('student/start',{testId:T},s2))
 ok('...but released score still opens',(await call('student/start',{testId:T},s1)).s===200);
 const burst=await Promise.all([...Array(60)].map(()=>call('admin/login',{user:'admin',password:'guess'}))); const n401=burst.filter(r=>r.s===401).length; ok('parallel password guessing is cut off',n401<=30&&burst.some(r=>r.s===429),`${n401} got through`);
 const h=(await fetch('http://localhost:8787/')).headers; ok('security headers',!!h.get('content-security-policy')&&h.get('x-frame-options')==='DENY');
+// a cheating student with a second device, using the same code
+await call('admin/tests/update',{id:T,field:'requireSeb',value:false},admin);
+await call('admin/students/add',{names:['Cheater','Honest']},admin); o=(await call('admin/overview',{},admin)).j;
+const code=n=>o.students.find(s=>s.name===n).code; const exits=async()=>(await call('admin/live',{},admin)).j.violations.filter(v=>v.student==='Cheater');
+const laptop=(await call('student/login',{code:code('Cheater')})).c; const mine=(await call('student/start',{testId:T},laptop)).j;
+const spy=await Promise.all([['save',{stage:99}],['submit',{stage:99}],['resume',{}],['save',{stage:0,responses:{0:{a:'A'}}}]].map(([a,b])=>call(`student/attempt/${mine.id}/${a}`,{...b,seat:'x'},laptop)));
+ok('a second device reads and changes nothing',spy.every(r=>r.s===409&&!r.j.module),spy.map(r=>r.s).join());
+const again=(await call('student/start',{testId:T},laptop)).j; ok('opening the test again is recorded',/another device/.test((await exits())[0]?.why)&&again.seat!==mine.seat);
+ok('...and shuts out the first page',(await call(`student/attempt/${mine.id}/save`,{stage:0,seat:mine.seat},laptop)).s===409);
+await call(`student/attempt/${mine.id}/save`,{stage:0,leaves:[{id:'z',why:'My tutor allowed it',ms:1000,ago:9e9}]},laptop); const z=(await exits()).find(v=>v.id==='z');
+ok('an exit cannot be given a made-up reason or time',z?.why==='Left the test'&&Date.now()-z.at<60_000);
+// guessing and flooding
+const many=(n,f)=>Promise.all(Array.from({length:n},(_,i)=>f(i))); const from=ip=>({'CF-Connecting-IP':ip}); const right={user:'admin',password:'correct-horse-battery'};
+await many(60,i=>call('student/login',{code:'WRONG'+i},'',from('203.0.113.7')));
+ok('one prankster cannot lock out the class',(await call('student/login',{code:code('Honest')},'',from('203.0.113.7'))).s===200); ok('...or the tutor',(await call('admin/login',right,'',from('203.0.113.7'))).s===200);
+const v6=await many(100,i=>call('admin/login',{user:'admin',password:'guess'+i},'',from(`2001:db8:1:2::${i.toString(16)}`))); ok('changing IPv6 address gives no extra guesses',v6.filter(r=>r.s===401).length<=10,v6.filter(r=>r.s===401).length);
+ok('...and other networks still get in',(await call('admin/login',right,'',from('2001:db8:1:3::1'))).s===200);
+// a stranger sending a huge body without saying how large it is
+const pour=(path,cookie='')=>fetch(B+path,{method:'POST',duplex:'half',headers:{'content-type':'application/json',...(cookie?{cookie}:{})},body:new ReadableStream({i:0,pull(c){this.i=(this.i??0)+1;this.i<=160?c.enqueue(new Uint8Array(65536).fill(32)):c.close()}})}).then(r=>r.status,()=>'cut off');
+ok('10 MB of unknown length refused',[await pour('admin/tests/save'),await pour('student/login'),await pour('admin/tests/save',admin)].every((r,i)=>r==='cut off'||r===[401,413,413][i]));
+for(const [f,c] of [['','/'],['admin',"/admin"],['quit','/quit']]) ok('page is locked down: '+c,/frame-ancestors 'none'/.test((await fetch('http://localhost:8787/'+f)).headers.get('content-security-policy')));
 console.log(bad?`${bad} FAILED`:'ALL PASSED');

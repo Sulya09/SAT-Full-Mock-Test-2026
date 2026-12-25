@@ -2,9 +2,14 @@ import sample from './sample-test.json';
 import { STAGES, forStudent, gradeModule, moduleFor, report, routeAfter, validateTest } from './exam.js';
 
 const GRACE_MS = 15_000; // time for the last answers to arrive after the clock reaches zero
-const MAX_TRIES = 30; // wrong sign-ins per network in 15 minutes; a whole class can share one network
+// Wrong sign-ins per network in 15 minutes. A whole class can share one network, and a student code
+// has far too many possibilities to guess, so students get more room. The two are counted apart.
+const MAX_TRIES = { admin: 10, student: 300 };
+const TRIES_MS = 15 * 60_000;
 const AWAY_MS = 45_000; // the page saves every 20 seconds, so a longer silence means it was closed
 const DAY = 86_400_000;
+// The reasons public/lockdown.js sends. Anything else was made up.
+const EXITS = ['Left full screen', 'Switched tab or app', 'Clicked outside the test', 'Closed or reloaded the test page'];
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 class HttpError extends Error {
@@ -12,7 +17,7 @@ class HttpError extends Error {
 }
 
 const json = (data, status = 200, headers = {}) =>
-  new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...headers } });
+  new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
 
 // ---------- database ----------
 
@@ -30,7 +35,8 @@ async function setUp(db) {
       stage INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL DEFAULT 'module', phase_started INTEGER NOT NULL,
       state TEXT NOT NULL, seb INTEGER NOT NULL DEFAULT 0, correct INTEGER, total INTEGER, leaves INTEGER NOT NULL DEFAULT 0, released INTEGER NOT NULL DEFAULT 0,
       started INTEGER NOT NULL, finished INTEGER, seen INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 0, UNIQUE (student_id, test_id))`,
-    'CREATE TABLE IF NOT EXISTS failures (id INTEGER PRIMARY KEY, ip TEXT NOT NULL, at INTEGER NOT NULL)',
+    'CREATE TABLE IF NOT EXISTS tries (key TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)',
+    'DROP TABLE IF EXISTS failures', // counted wrong sign-ins before `tries`
   ].map((sql) => db.prepare(sql)));
   const secret = hex(crypto.getRandomValues(new Uint8Array(32)));
   const first = await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('session_secret', ?)").bind(secret).run();
@@ -71,17 +77,33 @@ async function sessionId(env, request, role) {
   return (await same(signature, await sign(env, `${r}.${id}.${expires}`))) ? id : null;
 }
 
-// Every try is counted before it is checked, so sending many at once does not get around the limit.
-async function limitGuessing(env, request) {
+// One home or office has a whole block of IPv6 addresses, so the block counts as one network.
+function network(request) {
   const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
-  const since = Date.now() - 15 * 60_000;
-  const [, added, count] = await env.DB.batch([
-    env.DB.prepare('DELETE FROM failures WHERE at < ?').bind(since),
-    env.DB.prepare('INSERT INTO failures (ip, at) VALUES (?, ?)').bind(ip, Date.now()),
-    env.DB.prepare('SELECT COUNT(*) AS n FROM failures WHERE ip = ?').bind(ip),
-  ]);
-  if (count.results[0].n > MAX_TRIES) throw new HttpError(429, 'Too many wrong tries. Wait 15 minutes and try again.');
-  return () => env.DB.prepare('DELETE FROM failures WHERE id = ?').bind(added.meta.last_row_id).run();
+  if (!ip.includes(':')) return ip;
+  const [head, tail] = ip.split('::').map((part) => part.split(':').filter(Boolean));
+  const groups = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), ...tail] : head;
+  return groups.slice(0, 4).join(':');
+}
+
+const blocked = new Map(); // networks over the limit, so a flood of tries does not reach the database
+
+// Every try is counted before it is checked, so sending many at once does not get around the limit.
+async function limitGuessing(env, request, role) {
+  const key = `${role} ${network(request)}`;
+  const now = Date.now();
+  const refuse = () => { throw new HttpError(429, 'Too many wrong tries. Wait 15 minutes and try again.'); };
+  if (blocked.get(key) > now) refuse();
+  const { n, until } = await env.DB.prepare(
+    `INSERT INTO tries (key, n, until) VALUES (?1, 1, ?2) ON CONFLICT (key) DO UPDATE SET
+     n = CASE WHEN until < ?3 THEN 1 ELSE n + 1 END, until = CASE WHEN until < ?3 THEN ?2 ELSE until END RETURNING n, until`,
+  ).bind(key, now + TRIES_MS, now).first();
+  if (n > MAX_TRIES[role]) {
+    if (blocked.size > 5000) blocked.clear();
+    blocked.set(key, until);
+    refuse();
+  }
+  return () => env.DB.prepare('UPDATE tries SET n = n - 1 WHERE key = ?').bind(key).run();
 }
 
 // ---------- attempts ----------
@@ -155,9 +177,9 @@ function attemptView(a) {
   if (a.phase === 'done') {
     return a.released ? { ...base, student: a.student, started: a.started, result: report(a.test, a.state) } : { ...base, result: null };
   }
-  if (a.phase === 'break') return { ...base, remainingMs: remaining(a) };
+  if (a.phase === 'break') return { ...base, seat: a.state.seat, remainingMs: remaining(a) };
   return {
-    ...base, remainingMs: Math.max(0, remaining(a)),
+    ...base, seat: a.state.seat, remainingMs: Math.max(0, remaining(a)),
     module: forStudent(a.test, a.stage, a.state.routes),
     responses: a.state.modules[a.stage]?.responses ?? {},
   };
@@ -186,7 +208,7 @@ function record(a, body) {
     const known = a.state.leaves.find((l) => l.id === id);
     if (known) known.ms = Math.max(known.ms, ms);
     // `ago` places an exit that was sent late, after the connection came back, at the moment it happened.
-    else addLeave(a, id, String(e.why ?? '').slice(0, 60), ms, Math.min(DAY, Math.max(ms, Number(e.ago) || 0)));
+    else addLeave(a, id, EXITS.includes(e.why) ? e.why : 'Left the test', ms, Math.max(ms, Number(e.ago) || 0));
   }
   // Math without a calculator is not the student's fault, so the tutor sees it, even if Desmos loads later.
   if (a.stage >= 2 && body.stage === a.stage) {
@@ -197,7 +219,7 @@ function record(a, body) {
 }
 
 function addLeave(a, id, why, ms, ago = ms) {
-  if (a.state.leaves.length < 300) a.state.leaves.push({ id, at: Date.now() - ago, ms, why, stage: a.stage });
+  if (a.state.leaves.length < 300) a.state.leaves.push({ id, at: Math.max(a.phase_started, Date.now() - ago), ms, why, stage: a.stage });
 }
 
 // ---------- the Desmos calculator ----------
@@ -215,9 +237,9 @@ async function checkDesmos(key) {
   } catch { return 'unreachable'; }
 }
 
-async function studentApi(env, request, url, path, body) {
+async function studentApi(env, request, url, path, body, user) {
   if (path === 'student/login') {
-    const passed = await limitGuessing(env, request);
+    const passed = await limitGuessing(env, request, 'student');
     const code = String(body.code ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const student = await env.DB.prepare('SELECT id FROM students WHERE code = ?').bind(code).first();
     if (!student) throw new HttpError(401, 'That code was not recognised. Check it with your tutor.');
@@ -226,7 +248,7 @@ async function studentApi(env, request, url, path, body) {
   }
   if (path === 'student/logout') return json({ ok: true }, 200, { 'Set-Cookie': 'student=; Path=/; Max-Age=0' });
 
-  const student = await env.DB.prepare('SELECT id, name FROM students WHERE id = ?').bind(await sessionId(env, request, 'student')).first();
+  const student = await env.DB.prepare('SELECT id, name FROM students WHERE id = ?').bind(user).first();
   if (!student) throw new HttpError(401, 'Please sign in with your code.');
 
   if (path === 'student/home') {
@@ -238,6 +260,9 @@ async function studentApi(env, request, url, path, body) {
   }
 
   if (path === 'student/start') {
+    // Only the page that opened the test last can read or answer it. Opening it again is recorded,
+    // so a second device cannot follow along unseen.
+    const seat = crypto.randomUUID();
     const test = await env.DB.prepare('SELECT id, open, require_seb FROM tests WHERE id = ?').bind(Number(body.testId)).first();
     const find = () => env.DB.prepare('SELECT id, phase FROM attempts WHERE test_id = ? AND student_id = ?').bind(Number(body.testId), student.id).first();
     let attempt = await find();
@@ -246,17 +271,18 @@ async function studentApi(env, request, url, path, body) {
     if (!attempt) {
       const now = Date.now();
       await env.DB.prepare('INSERT OR IGNORE INTO attempts (student_id, test_id, phase_started, state, seb, started, seen) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(student.id, test.id, now, JSON.stringify({ routes: {}, modules: {}, leaves: [] }), inSeb(request) ? 1 : 0, now, now).run();
+        .bind(student.id, test.id, now, JSON.stringify({ routes: {}, modules: {}, leaves: [], seat }), inSeb(request) ? 1 : 0, now, now).run();
       attempt = await find();
       return json(attemptView(await loadAttempt(env, student.id, attempt.id)));
     }
     return json(attemptView(await changeAttempt(env, student.id, attempt.id, (a) => {
+      a.state.seat = seat;
       if (a.phase !== 'module') return;
       // The page usually reports that it is closing. Then this is the return from that exit, not a new one.
       const last = a.state.leaves.at(-1);
       if (last && !last.ms && last.stage === a.stage) { last.ms = Math.max(1, Date.now() - last.at); return; }
       const ms = Date.now() - a.seen;
-      addLeave(a, crypto.randomUUID(), ms > AWAY_MS ? 'Closed the test page' : 'Reloaded or reopened the test', ms);
+      addLeave(a, crypto.randomUUID(), ms > AWAY_MS ? 'Closed the test page' : 'Opened the test again, maybe on another device', ms);
     })));
   }
 
@@ -265,6 +291,7 @@ async function studentApi(env, request, url, path, body) {
   const [, id, action] = match;
   const a = await changeAttempt(env, student.id, Number(id), (current) => {
     if (current.require_seb && !inSeb(request)) throw new HttpError(403, 'This test only opens in Safe Exam Browser.');
+    if (body.seat !== current.state.seat) throw new HttpError(409, 'This test was opened in another window or on another device. To go on here, reload this page and press Continue.');
     record(current, body);
     // A submit sent twice names a stage that is already over, so it changes nothing.
     if (action === 'submit' && current.phase === 'module' && body.stage === current.stage) finishModule(current, Date.now());
@@ -328,7 +355,7 @@ const longAgo = () => Date.now() - 3 * 60 * 60_000; // longer than any module, s
 // The part of the admin page that refreshes by itself while students are taking a test.
 async function live(db) {
   const [attempts, exits, active] = await db.batch([
-    db.prepare(`SELECT a.id, s.name AS student, t.title AS test, a.phase, a.stage, a.correct, a.total, a.leaves, a.released, a.seb, a.started, a.finished,
+    db.prepare(`SELECT a.id, a.test_id AS testId, s.name AS student, t.title AS test, a.phase, a.stage, a.correct, a.total, a.leaves, a.released, a.seb, a.started, a.finished,
                 json_extract(a.state, '$.noCalculator') IS NOT NULL AS noCalculator
                 FROM attempts a JOIN students s ON s.id = a.student_id JOIN tests t ON t.id = a.test_id ORDER BY a.started DESC`),
     db.prepare(violations('a.leaves > 0')).bind(longAgo()),
@@ -337,19 +364,20 @@ async function live(db) {
   return { attempts: attempts.results, violations: exits.results, active: active.results[0].n };
 }
 
-async function adminApi(env, request, url, path, body) {
+async function adminApi(env, request, url, path, body, user) {
   const db = env.DB;
   if (path === 'admin/login') {
     if (!env.ADMIN_USER || !env.ADMIN_PASSWORD) throw new HttpError(503, 'The admin account is not set up yet. Add ADMIN_USER and ADMIN_PASSWORD in the hosting settings.');
     if (env.ADMIN_PASSWORD.length < 12) throw new HttpError(503, 'ADMIN_PASSWORD is too short. Use at least 12 characters.');
-    const passed = await limitGuessing(env, request);
+    const passed = await limitGuessing(env, request, 'admin');
     const ok = (await same(body.user, env.ADMIN_USER)) & (await same(body.password, env.ADMIN_PASSWORD));
     if (!ok) throw new HttpError(401, 'Wrong user name or password.');
     await passed();
+    await db.prepare('DELETE FROM tries WHERE until < ?').bind(Date.now()).run();
     return json({ ok: true }, 200, { 'Set-Cookie': await sessionCookie(env, url, 'admin', 'admin') });
   }
   if (path === 'admin/logout') return json({ ok: true }, 200, { 'Set-Cookie': 'admin=; Path=/; Max-Age=0' });
-  if ((await sessionId(env, request, 'admin')) !== 'admin') throw new HttpError(401, 'Please sign in.');
+  if (user !== 'admin') throw new HttpError(401, 'Please sign in.');
 
   if (path === 'admin/overview') {
     const [students, tests] = await db.batch([
@@ -418,13 +446,13 @@ async function adminApi(env, request, url, path, body) {
   }
   if (path === 'admin/attempts/get') {
     const row = await db.prepare(
-      `SELECT a.state, a.phase, a.released, a.started, a.finished, a.seb, s.name AS student, t.title, t.body FROM attempts a
+      `SELECT a.state, a.phase, a.released, a.test_id, a.started, a.finished, a.seb, s.name AS student, t.title, t.body FROM attempts a
        JOIN students s ON s.id = a.student_id JOIN tests t ON t.id = a.test_id WHERE a.id = ?`,
     ).bind(Number(body.id)).first();
     if (!row) throw new HttpError(404, 'That result was not found.');
     const state = JSON.parse(row.state);
     const { results: leaves } = await db.prepare(violations('a.id = ?')).bind(longAgo(), Number(body.id)).all();
-    return json({ student: row.student, title: row.title, phase: row.phase, released: row.released, started: row.started, finished: row.finished, seb: row.seb, leaves, noCalculator: state.noCalculator ?? null, result: report(JSON.parse(row.body), state) });
+    return json({ id: Number(body.id), testId: row.test_id, student: row.student, title: row.title, phase: row.phase, released: row.released, started: row.started, finished: row.finished, seb: row.seb, leaves, noCalculator: state.noCalculator ?? null, result: report(JSON.parse(row.body), state) });
   }
   if (path === 'admin/attempts/reset') {
     await db.prepare('DELETE FROM attempts WHERE id = ?').bind(Number(body.id)).run();
@@ -441,6 +469,24 @@ async function adminApi(env, request, url, path, body) {
   throw new HttpError(404, 'Not found.');
 }
 
+// Stops at the limit, also when the sender does not say how much is coming.
+async function readBody(request, limit) {
+  const chunks = [];
+  let size = Number(request.headers.get('Content-Length')) > limit ? Infinity : 0;
+  if (size <= limit) {
+    for await (const chunk of request.body ?? []) {
+      size += chunk.byteLength;
+      if (size > limit) break;
+      chunks.push(chunk);
+    }
+  }
+  if (size > limit) throw new HttpError(413, 'That is too large.');
+  let body = null;
+  try { body = JSON.parse(await new Blob(chunks).text()); } catch { /* answered below */ }
+  if (!body || typeof body !== 'object') throw new HttpError(400, 'Bad request.');
+  return body;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -449,15 +495,13 @@ export default {
       if (!url.pathname.startsWith('/api/')) return new Response('Not found', { status: 404 });
       // JSON only: another site's form cannot send this type, so it cannot act for a signed-in user.
       if (request.method !== 'POST' || !request.headers.get('Content-Type')?.startsWith('application/json')) throw new HttpError(405, 'Use a JSON POST.');
-      const limit = path.startsWith('admin/') ? 2_000_000 : 100_000;
-      if (Number(request.headers.get('Content-Length')) > limit) throw new HttpError(413, 'That is too large.');
-      const text = await request.text();
-      if (text.length > limit) throw new HttpError(413, 'That is too large.');
-      let body = null;
-      try { body = JSON.parse(text); } catch { /* answered below */ }
-      if (!body || typeof body !== 'object') throw new HttpError(400, 'Bad request.');
       await prepare(env.DB);
-      return await (path.startsWith('admin/') ? adminApi : studentApi)(env, request, url, path, body);
+      const role = path.startsWith('admin/') ? 'admin' : 'student';
+      const user = await sessionId(env, request, role);
+      // Nothing a stranger sends is read, apart from a sign-in.
+      if (!user && !/^\w+\/(login|logout)$/.test(path)) throw new HttpError(401, 'Please sign in.');
+      const body = await readBody(request, user === 'admin' ? 2_000_000 : 100_000);
+      return await (role === 'admin' ? adminApi : studentApi)(env, request, url, path, body, user);
     } catch (error) {
       if (error instanceof HttpError) return json({ error: error.message }, error.status);
       console.error(error);

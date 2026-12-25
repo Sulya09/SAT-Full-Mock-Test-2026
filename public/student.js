@@ -98,7 +98,7 @@ function breakTime(a) {
   const error = problem();
   const resume = async () => {
     await lock.enter();
-    try { route(await api(`student/attempt/${a.id}/resume`)); } catch (err) { error.textContent = err.message; }
+    try { route(await api(`student/attempt/${a.id}/resume`, { seat: a.seat })); } catch (err) { error.textContent = err.message; }
   };
   show(card(el('h1', {}, 'Break'), left, el('p', {}, 'You can leave the screen now. Math starts by itself when the clock reaches zero, so be back before then.'), error,
     el('button', { class: 'primary', onclick: resume }, 'Start Math now')));
@@ -146,7 +146,7 @@ function exam(a) {
       const sent = leaves.slice();
       const snapshot = JSON.stringify(responses);
       try {
-        const reply = await api(`student/attempt/${a.id}/save`, { stage: a.stage, responses: JSON.parse(snapshot), leaves: exits(sent), noCalculator: calcFailed });
+        const reply = await api(`student/attempt/${a.id}/save`, { seat: a.seat, stage: a.stage, responses: JSON.parse(snapshot), leaves: exits(sent), noCalculator: calcFailed });
         if (ended) return;
         leaves = leaves.filter((l) => !sent.includes(l));
         notice.hidden = true;
@@ -178,7 +178,7 @@ function exam(a) {
     app.replaceChildren(card(el('h1', {}, 'This module is over'), el('p', {}, 'Sending your answers. Do not close or refresh this page.'), notice), away);
     for (;;) {
       try {
-        const reply = await api(`student/attempt/${a.id}/submit`, { stage: a.stage, responses, leaves: exits(leaves), noCalculator: calcFailed });
+        const reply = await api(`student/attempt/${a.id}/submit`, { seat: a.seat, stage: a.stage, responses, leaves: exits(leaves), noCalculator: calcFailed });
         leaves = [];
         store.drop(key);
         return route(reply);
@@ -433,7 +433,7 @@ function exam(a) {
         leaves.push(entry);
         changed(0);
         // A page that is closing or put to sleep gets no further than this one request.
-        api(`student/attempt/${a.id}/save`, { stage: a.stage, leaves: exits(leaves), noCalculator: calcFailed }, { keepalive: true }).catch(() => {});
+        api(`student/attempt/${a.id}/save`, { seat: a.seat, stage: a.stage, leaves: exits(leaves), noCalculator: calcFailed }, { keepalive: true }).catch(() => {});
       }
       app.querySelector('dialog')?.remove();
       away.replaceChildren(el('div', { class: 'card' }, el('h1', {}, entry ? 'You left the test' : 'Go back to full screen'),

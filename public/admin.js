@@ -186,9 +186,17 @@ function results() {
       el('td', {}, a.phase === 'done' ? `${a.correct} of ${a.total}` : ''),
       el('td', {}, a.leaves ? el('span', { class: 'flag-pill' }, `⚑ ${a.leaves} ${a.leaves === 1 ? 'time' : 'times'}`) : 'No'),
       el('td', {}, a.seb ? 'Safe Exam Browser' : 'Browser only'),
-      el('td', {}, a.phase === 'done' ? toggle(a.released, 'Released', 'Hidden', (value) => act('admin/attempts/release', () => ({ id: a.id, value }))()) : ''),
+      el('td', {}, a.phase === 'done' ? toggle(a.released, 'Released', 'Hidden', (value) => release(a, value, refresh)) : ''),
       el('td', {}, el('button', { class: 'small', onclick: () => detail(a.id).catch(fail) }, 'Open'))))),
     el('button', { onclick: exportCsv }, 'Download results (CSV)')] : null);
+}
+
+// Once one student sees the correct answers, everyone who has not finished could get them.
+function release(a, value, done) {
+  const send = () => api('admin/attempts/release', { id: a.id, value });
+  const running = data.tests.find((t) => t.id === a.testId)?.open || data.attempts.some((b) => b.testId === a.testId && b.phase !== 'done');
+  if (value && running) return confirmThen('This test is still running', `${a.student} will see the correct answers and could pass them on to students who have not finished. It is safer to close the test and wait for everyone first.`, 'Release anyway', send);
+  return send().then(done).catch(fail);
 }
 
 function toggle(on, yes, no, change) {
@@ -208,7 +216,7 @@ async function detail(id) {
   show(el('div', { class: 'page' }, el('button', { class: 'link', onclick: () => refresh().catch(fail) }, 'Back'),
     el('h1', {}, a.student), el('p', {}, `${a.title}. Started ${date(a.started)}${a.finished ? `, finished ${date(a.finished)}` : ', still in progress'}.`),
     el('div', { class: 'row' },
-      a.phase === 'done' ? toggle(a.released, 'Score released to student', 'Score hidden from student', async (value) => { try { await api('admin/attempts/release', { id, value }); await detail(id); } catch (err) { fail(err); } }) : null,
+      a.phase === 'done' ? toggle(a.released, 'Score released to student', 'Score hidden from student', (value) => release(a, value, () => detail(id))) : null,
       el('button', { class: 'danger', onclick: () => confirmThen('Delete this attempt?', `${a.student} will be able to take this test again. The answers and score are deleted for good.`, 'Delete attempt', () => api('admin/attempts/reset', { id })) }, 'Delete and allow a retake')),
     el('h2', {}, 'Violations'),
     a.leaves.length ? table(['What happened', 'When', 'Away for', 'During'], a.leaves.map((l) => el('tr', {}, el('td', {}, l.why), el('td', {}, exact(l.at)), el('td', {}, awayFor(l)), el('td', {}, moduleName(l.stage)))))
@@ -250,7 +258,7 @@ function tests() {
       el('td', {}, toggle(t.open, 'Open', 'Closed', (value) => act('admin/tests/update', () => ({ id: t.id, field: 'open', value }))())),
       el('td', {}, toggle(t.requireSeb, 'Required', 'Not required', (value) => act('admin/tests/update', () => ({ id: t.id, field: 'requireSeb', value }))())),
       el('td', {}, String(t.attempts)),
-      el('td', {}, t.attempts ? el('button', { class: 'small', onclick: () => confirmThen('Release every finished score?', `Everyone who finished "${t.title}" will see their score and the correct answers.`, 'Release scores', () => api('admin/attempts/release', { testId: t.id, value: true })) }, 'Release all') : ''),
+      el('td', {}, t.attempts ? el('button', { class: 'small', onclick: () => confirmThen('Release every finished score?', `Everyone who finished "${t.title}" will see their score and the correct answers.${t.open || data.attempts.some((a) => a.testId === t.id && a.phase !== 'done') ? ' This test is still running, so they could pass the answers on. It is safer to close it and wait for everyone first.' : ''}`, 'Release scores', () => api('admin/attempts/release', { testId: t.id, value: true })) }, 'Release all') : ''),
       el('td', { class: 'row' },
         el('button', { class: 'small', onclick: () => edit(t.id).catch(fail) }, 'Questions'),
         el('button', { class: 'small', onclick: act('admin/tests/copy', () => ({ id: t.id })) }, 'Copy'),
@@ -365,7 +373,9 @@ async function shrink(file) {
 function settings() {
   const key = el('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', value: data.desmosKey });
   const saved = el('p', { role: 'status' });
-  const quit = el('input', { type: 'text', autocomplete: 'off', minlength: '4', required: true });
+  // The exam file holds a fingerprint of this password, and students have the file. A short one could be worked out.
+  const letters = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const quit = el('input', { type: 'text', autocomplete: 'off', minlength: '10', required: true, value: [...crypto.getRandomValues(new Uint8Array(12))].map((n) => letters[n % letters.length]).join('') });
   return el('section', {}, el('h1', {}, 'Settings'),
     el('form', { onsubmit: async (e) => {
       e.preventDefault();
@@ -378,7 +388,7 @@ function settings() {
     el('form', { onsubmit: async (e) => { e.preventDefault(); try { download('high-score-exam.seb', await sebFile(location.origin, quit.value)); } catch (err) { fail(err); } } },
       el('h2', {}, 'Safe Exam Browser'),
       el('p', {}, 'A website alone can only notice when a student leaves. Safe Exam Browser is a separate free app for Windows, Mac and iPad that blocks other apps during the test. Students install it, then open the exam file below. Turn on "Required" next to a test to refuse any other browser.'),
-      field('Password for leaving early', quit, 'Keep this to yourself. You type it on a student’s device to close the test early.'), el('button', { class: 'primary' }, 'Download exam file')));
+      field('Password for leaving early', quit, 'Write this down before you download the file, because the site does not store it. Keep it to yourself. You type it on a student’s device to close the test early.'), el('button', { class: 'primary' }, 'Download exam file')));
 }
 
 refresh().catch(fail);

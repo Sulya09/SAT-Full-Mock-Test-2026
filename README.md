@@ -20,6 +20,15 @@ Cloudflare publishes this repository's `main` branch by itself (Workers & Pages,
 
 To run your own copy on another Cloudflare account, create a D1 database, put its id in `wrangler.jsonc`, run `npx wrangler deploy`, and set the two secrets.
 
+## Security
+
+- This repository is public. Never put real test questions or answers in it. Add them in `/admin`, where only the database holds them.
+- Whoever can push to `main` controls the site. Protect the GitHub and Cloudflare accounts with two-factor sign-in.
+- A test belongs to the page that opened it last. Opening it on a second device is recorded as a violation and stops the first page.
+- Wrong sign-ins are limited per network: 10 in 15 minutes for the admin, 300 for students, who may share one network.
+- Older versions have no public address (`preview_urls` is off in `wrangler.jsonc`), because they would use the live database.
+- `test/security.mjs` holds the attacks. Run it after every change to the server.
+
 ## Lockdown
 
 The Violations tab in `/admin` lists every exit of every student: who, what happened, when, for how long and in which module. It updates by itself during a test, and an alert shows new exits on the other tabs.
