@@ -11,11 +11,14 @@ Independent practice site. Not affiliated with or endorsed by College Board. SAT
 - `src/worker.js` is the server: sign-in, timing, saving answers, the admin API. Answers never leave the server before scores are released.
 - `public/` holds the pages. `public/lockdown.js` keeps students in the test and records when they leave.
 
-## Put it online (free Cloudflare account)
+## How it is online
 
-1. Open [the deploy page](https://deploy.workers.cloudflare.com/?url=https://github.com/Sulya09/SAT-Full-Mock-Test-2026) and sign in to Cloudflare. It makes a copy of this repository in your GitHub account and creates the database.
-2. Fill in `ADMIN_USER` and `ADMIN_PASSWORD` (at least 12 characters) and deploy. You can change both later in the Worker's settings. Changing the password signs everyone out.
-3. Open `/admin` on the new address, add students, and open a test.
+Cloudflare publishes this repository's `main` branch by itself (Workers & Pages, project `high-score`). Every push to `main` goes live within a few minutes, so do not push while students are taking a test.
+
+- The database is the D1 database named in `wrangler.jsonc`. Publishing does not touch its contents.
+- The admin user name and password are the secrets `ADMIN_USER` and `ADMIN_PASSWORD` (at least 12 characters), under Settings in the Cloudflare project. Keep the type "Secret": a plain variable is removed by the next publish. Changing the password signs everyone out.
+
+To run your own copy on another Cloudflare account, create a D1 database, put its id in `wrangler.jsonc`, run `npx wrangler deploy`, and set the two secrets.
 
 ## Lockdown
 
